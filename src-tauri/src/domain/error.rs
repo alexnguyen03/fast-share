@@ -38,7 +38,7 @@ pub enum HostError {
     #[error("connection timed out: Guest Wi-Fi / AP isolation or Windows Firewall blocks TCP to the computer")]
     GuestWifiOrFirewall,
     #[error(
-        "could not reach a Fast Share server at {host}:{port}: the computer app may be closed, asleep, or showing a different IP:port under the QR code"
+        "could not reach a TossIt server at {host}:{port}: the computer app may be closed, asleep, or showing a different IP:port under the QR code"
     )]
     NoServer { host: String, port: u16 },
     #[error("mDNS multicast is filtered on this Wi-Fi; enter the computer IP:port shown under the QR code")]
@@ -49,7 +49,7 @@ pub enum HostError {
     RelayUnreachable,
     #[error("the relay's certificate is not the one in the relay string: paste the relay string again")]
     RelayPinMismatch,
-    #[error("the computer is not connected to the relay: open Fast Share on it and check Settings, Relay")]
+    #[error("the computer is not connected to the relay: open TossIt on it and check Settings, Relay")]
     RelayComputerOffline,
     #[error("the relay took the connection but the computer did not answer through it")]
     RelayNoAnswer,

@@ -1,6 +1,6 @@
 import * as React from "react";
 import { ArrowUpFromLine, ClipboardPaste } from "lucide-react";
-import { en } from "../../shared/locales/en";
+import { useLocale } from "../../shared/locales";
 
 const CORNER = 16; // the card's rounded corners
 const BEND = 60; // radius of the three arcs that cut the notch; the notch is 3 * BEND square
@@ -39,6 +39,7 @@ export function NotchedPicker({
   onPickImages: () => void;
   onPasteClipboard: () => void;
 }): React.JSX.Element {
+  const en = useLocale();
   const boxRef = React.useRef<HTMLDivElement | null>(null);
   const [size, setSize] = React.useState<{ w: number; h: number } | null>(null);
 

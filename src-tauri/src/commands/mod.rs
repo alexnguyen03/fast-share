@@ -439,7 +439,7 @@ fn open_preview_window(
         return Ok(());
     }
     let mut builder = tauri::WebviewWindowBuilder::new(&app, "preview", tauri::WebviewUrl::default())
-        .title("Fast Share preview")
+        .title("TossIt preview")
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)

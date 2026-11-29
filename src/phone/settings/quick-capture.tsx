@@ -1,5 +1,5 @@
 import * as React from "react";
-import { en } from "../../shared/locales/en";
+import { useLocale } from "../../shared/locales";
 import { cn } from "../../shared/lib/utils";
 import { Button } from "../../shared/ui/button";
 import { SettingsGroup } from "../settings-group";
@@ -28,6 +28,7 @@ function readState(): OverlayState | null {
 
 /** Android only: the bridge is missing elsewhere, so this renders nothing. */
 export function QuickCaptureCard(): React.JSX.Element | null {
+  const en = useLocale();
   const [state, setState] = React.useState(readState);
 
   // Overlay and developer settings live in system settings: re-read when the user comes back.

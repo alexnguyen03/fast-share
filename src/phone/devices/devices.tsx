@@ -7,7 +7,8 @@ import {
   type NearbyPc,
   type PairResult,
 } from "../../shared/commands";
-import { en } from "../../shared/locales/en";
+import { setLocale, t, useLocale } from "../../shared/locales";
+import { localizeError } from "../../shared/locales/errors";
 import { LanStatusCard, lanSummary } from "../../shared/lan-status";
 import { applyTheme } from "../../shared/settings";
 import {
@@ -76,32 +77,32 @@ async function finishPair(
   try {
     result = await action();
   } catch (error) {
-    const msg = errorText(error);
+    const msg = localizeError(errorText(error));
     note(msg);
     showToast(msg, "destructive");
     await refresh();
     return false;
   }
   const pcId = result.pcId ?? (await api.listKnownPcs())[0]?.pcId;
-  const pcName = result.pcName ?? en.knownComputers;
+  const pcName = result.pcName ?? t().knownComputers;
   if (result.status === "trusted") {
-    const msg = en.pairedWith(pcName);
+    const msg = t().pairedWith(pcName);
     note(msg);
     showToast(msg);
     await refresh();
     return true;
   }
   if (result.status === "rejected") {
-    note(en.rejected);
-    showToast(en.rejected);
+    note(t().rejected);
+    showToast(t().rejected);
     await refresh();
     return false;
   }
-  note(en.waiting);
+  note(t().waiting);
   await refresh();
   if (!pcId) {
-    note(en.pairFailed);
-    showToast(en.pairFailed, "destructive");
+    note(t().pairFailed);
+    showToast(t().pairFailed, "destructive");
     await refresh();
     return false;
   }
@@ -111,16 +112,16 @@ async function finishPair(
     for (let attempt = 1; attempt <= 125; attempt += 1) {
       if (shouldStop?.()) {
         await api.cancelPair(pcId).catch(() => {});
-        note(en.pairingCancelled);
-        showToast(en.pairingCancelled);
+        note(t().pairingCancelled);
+        showToast(t().pairingCancelled);
         await refresh();
         return false;
       }
       await wait(1000);
       if (shouldStop?.()) {
         await api.cancelPair(pcId).catch(() => {});
-        note(en.pairingCancelled);
-        showToast(en.pairingCancelled);
+        note(t().pairingCancelled);
+        showToast(t().pairingCancelled);
         await refresh();
         return false;
       }
@@ -128,32 +129,32 @@ async function finishPair(
         const next = await api.pollPair(pcId);
         onCode?.(next.sas ?? null);
         if (next.status === "trusted") {
-          const msg = en.pairedWith(next.pcName ?? pcName);
+          const msg = t().pairedWith(next.pcName ?? pcName);
           note(msg);
           showToast(msg);
           await refresh();
           return true;
         }
         if (next.status === "rejected") {
-          note(en.rejected);
-          showToast(en.rejected);
+          note(t().rejected);
+          showToast(t().rejected);
           await refresh();
           return false;
         }
       } catch (error) {
-        const msg = errorText(error);
+        const msg = localizeError(errorText(error));
         note(msg);
         showToast(msg, "destructive");
         await refresh();
         return false;
       }
       if (attempt % 5 === 0) {
-        note(en.waiting);
+        note(t().waiting);
         await refresh();
       }
     }
-    note(en.timedOut);
-    showToast(en.timedOut, "destructive");
+    note(t().timedOut);
+    showToast(t().timedOut, "destructive");
     await refresh();
     return false;
   } finally {
@@ -171,8 +172,10 @@ export function PhoneDevicesScreen({
   onPaired?: () => void;
   onSelectTab: (tab: PhoneTab) => void;
 }): React.JSX.Element {
+  const en = useLocale();
   const [known, setKnown] = React.useState<Destination[]>(initialKnown);
   const [nearbyList, setNearbyList] = React.useState<NearbyPc[]>([]);
+  const [discovering, setDiscovering] = React.useState<boolean>(true);
   const [lanInfo, setLanInfo] = React.useState<LanInfo | null>(null);
   const [scanning, setScanning] = React.useState<boolean>(false);
   const [compareCode, setCompareCode] = React.useState<string | null>(null);
@@ -226,6 +229,7 @@ export function PhoneDevicesScreen({
   }, []);
 
   const refreshNearby = React.useCallback(async () => {
+    setDiscovering(true);
     try {
       const [nextKnown, list, nextLan] = await Promise.all([
         api.listKnownPcs(),
@@ -237,6 +241,8 @@ export function PhoneDevicesScreen({
       setLanInfo(nextLan);
     } catch {
       setNearbyList([]);
+    } finally {
+      setDiscovering(false);
     }
   }, []);
 
@@ -507,9 +513,16 @@ export function PhoneDevicesScreen({
         </div>
         <Card className="flex flex-col gap-1 border-0 bg-muted px-3 py-2 shadow-none">
           {nearbyList.length === 0 ? (
-            <p className="px-1 py-2 text-sm text-muted-foreground">
-              {en.noLanDevices}
-            </p>
+            discovering ? (
+              <p className="flex items-center gap-2 px-1 py-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
+                <span>{en.scanningNearby}</span>
+              </p>
+            ) : (
+              <p className="px-1 py-2 text-sm text-muted-foreground">
+                {en.noLanDevices}
+              </p>
+            )
           ) : (
             nearbyList.map((item) => (
               <div
@@ -643,6 +656,7 @@ export async function mountDevices(
     api.getSettings(),
   ]);
   applyTheme(settings.theme);
+  setLocale(settings.locale);
   const reactRoot = getOrCreateRoot(root);
   reactRoot.render(
     <PhoneDevicesScreen

@@ -16,7 +16,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, type HistoryBatch, type HostStatus } from "../../shared/commands";
-import { en } from "../../shared/locales/en";
+import { setLocale, t, useLocale } from "../../shared/locales";
 import { FirewallWarning } from "../../shared/firewall-warning";
 import { cn } from "../../shared/lib/utils";
 import { looksSensitive, mask } from "../../shared/sensitive";
@@ -116,6 +116,7 @@ export function useImageSrc(imageId: string, kind: "thumb" | "full"): string {
 }
 
 export function relativeTime(iso: string): string {
+  const en = t();
   const elapsed = (Date.now() - new Date(iso).getTime()) / 60000;
   if (elapsed < 1) {
     return en.justNow;
@@ -140,6 +141,7 @@ function flattenAndGroup(
   deviceFilter: string,
   hiddenIds: string[] = [],
 ): { flat: FlatItem[]; groups: TimeGroupSection[] } {
+  const en = t();
   const raw: FlatItem[] = [];
   for (const batch of batches) {
     if (
@@ -239,6 +241,7 @@ function TextCard({
   onToggleSensitive: (masked: boolean) => void;
   onDelete: () => void;
 }): React.JSX.Element {
+  const en = useLocale();
   const masked = item.sensitive ?? looksSensitive(item.preview);
   return (
     <ContextMenu>
@@ -340,6 +343,7 @@ function TextPreviewDialog({
   mode: "preview" | "details";
   onClose: () => void;
 }): React.JSX.Element {
+  const en = useLocale();
   const [full, setFull] = React.useState<string>("");
 
   React.useEffect(() => {
@@ -424,6 +428,7 @@ function HistoryTile({
   onEnterSelectMode: () => void;
   onDelete: () => void;
 }): React.JSX.Element {
+  const en = useLocale();
   const src = useImageSrc(item.imageId, "thumb");
   const dragOriginRef = React.useRef<{ x: number; y: number } | null>(null);
   const didDragRef = React.useRef<boolean>(false);
@@ -639,6 +644,7 @@ function DesktopHistoryScreen({
   initialBatches: HistoryBatch[];
   initialStatus: HostStatus;
 }): React.JSX.Element {
+  const en = useLocale();
   const [batches, setBatches] = React.useState<HistoryBatch[]>(initialBatches);
   const [status, setStatus] = React.useState<HostStatus>(initialStatus);
   const [deviceFilter, setDeviceFilter] = React.useState<string>("all");
@@ -1346,6 +1352,7 @@ export async function mountDesktop(root: HTMLElement): Promise<void> {
     api.getSettings(),
   ]);
   applyTheme(settings.theme);
+  setLocale(settings.locale);
   setDesktopNavigator((view) => {
     const back = (): void => {
       void mountDesktop(root);

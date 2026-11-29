@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { en } from "./locales/en";
+import { t } from "./locales";
 import type { Settings } from "./settings";
 
 export type Surface = "phone" | "desktop";
@@ -123,6 +123,7 @@ const preview: Preview = {
     closeToTray: true,
     autoCopyToClipboard: true,
     theme: "emerald-light",
+    locale: "en",
   },
   windowPrefs: {
     snapToEdge: true,
@@ -702,7 +703,7 @@ export const api = {
   pairWithQr(payload: string): Promise<PairResult> {
     if (!inTauri()) {
       if (!payload.trim()) {
-        return Promise.reject(new Error(en.rejected));
+        return Promise.reject(new Error(t().rejected));
       }
       preview.paired = true;
       return Promise.resolve({ pcId: "pc-office-1", pcName: "Office PC", status: "trusted" });
@@ -765,7 +766,7 @@ export const api = {
   sendBatch(pcId: string, batchId: string, images: string[]): Promise<void> {
     if (!inTauri()) {
       if (!preview.destinations.some((pc) => pc.pcId === pcId && pc.online)) {
-        return Promise.reject(new Error(en.offline));
+        return Promise.reject(new Error(t().offline));
       }
       return Promise.resolve();
     }
@@ -775,7 +776,7 @@ export const api = {
   sendText(pcId: string, batchId: string, text: string): Promise<void> {
     if (!inTauri()) {
       if (!preview.destinations.some((pc) => pc.pcId === pcId && pc.online)) {
-        return Promise.reject(new Error(en.offline));
+        return Promise.reject(new Error(t().offline));
       }
       return Promise.resolve();
     }

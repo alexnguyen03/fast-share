@@ -13,7 +13,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { api, type HistoryBatch } from "../../shared/commands";
-import { en } from "../../shared/locales/en";
+import { useLocale } from "../../shared/locales";
 import { applyTheme } from "../../shared/settings";
 import { Button } from "../../shared/ui/button";
 import { getOrCreateRoot } from "../../shared/ui/render";
@@ -73,6 +73,7 @@ function PreviewScreen({
   initial: PreviewRequest;
   initialBatches: HistoryBatch[];
 }): React.JSX.Element {
+  const en = useLocale();
   const [request, setRequest] = React.useState<PreviewRequest>(initial);
   const [batches, setBatches] = React.useState<HistoryBatch[]>(initialBatches);
   React.useEffect(() => setBatches(initialBatches), [initialBatches]);

@@ -2,7 +2,13 @@ import * as React from "react";
 import { ChevronLeft, Moon, Sun } from "lucide-react";
 import { api } from "../../shared/commands";
 import { buildLabel } from "../../shared/build-info";
-import { en } from "../../shared/locales/en";
+import {
+  normalizeLocale,
+  setLocale,
+  t,
+  useLocale,
+  type AppLocale,
+} from "../../shared/locales";
 import { cn } from "../../shared/lib/utils";
 import {
   applyTheme,
@@ -30,8 +36,12 @@ export function PhoneSettingsScreen({
   initialPhoneName: string;
   onSelectTab: (tab: PhoneTab) => void;
 }): React.JSX.Element {
+  const en = useLocale();
   const [theme, setTheme] = React.useState<AppTheme>(
     initialSettings.theme ?? "emerald-light",
+  );
+  const [locale, setLocaleState] = React.useState<AppLocale>(
+    normalizeLocale(initialSettings.locale),
   );
   const [phoneName, setPhoneName] = React.useState(initialPhoneName);
   const [vibrate, setVibrate] = React.useState(vibrateEnabled());
@@ -47,11 +57,11 @@ export function PhoneSettingsScreen({
       void api
         .setPhoneName(trimmed)
         .then(() => {
-          showToast(en.settingsSaved);
+          showToast(t().settingsSaved);
         })
         .catch((error: unknown) => {
           showToast(
-            error instanceof Error ? error.message : en.settings,
+            error instanceof Error ? error.message : t().settings,
             "destructive",
           );
         });
@@ -66,7 +76,15 @@ export function PhoneSettingsScreen({
     setTheme(nextTheme);
     applyTheme(nextTheme);
     void api.updateSettings({ theme: nextTheme }).then(() => {
-      showToast(en.settingsSaved);
+      showToast(t().settingsSaved);
+    });
+  }
+
+  function selectLocale(nextLocale: AppLocale): void {
+    setLocaleState(nextLocale);
+    setLocale(nextLocale);
+    void api.updateSettings({ locale: nextLocale }).then(() => {
+      showToast(t().settingsSaved);
     });
   }
 
@@ -196,6 +214,33 @@ export function PhoneSettingsScreen({
           </div>
         </SettingsGroup>
 
+        <SettingsGroup label={en.language}>
+          <div className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                ["en", en.languageEn],
+                ["vi", en.languageVi],
+              ] as const
+            ).map(([code, label]) => (
+              <Button
+                key={code}
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => selectLocale(code)}
+                className={cn(
+                  "rounded-lg text-xs",
+                  locale === code
+                    ? "bg-accent font-semibold text-accent-foreground"
+                    : "bg-secondary/60 text-foreground",
+                )}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        </SettingsGroup>
+
         <SettingsGroup label={en.general}>
           <div className="flex items-center justify-between">
           <Label htmlFor="vibrate">{en.vibrateAfterSend}</Label>
@@ -244,6 +289,7 @@ export async function mountPhoneSettings(
     api.phoneIdentity(),
   ]);
   applyTheme(settings.theme);
+  setLocale(settings.locale);
   const reactRoot = getOrCreateRoot(root);
   reactRoot.render(
     <PhoneSettingsScreen

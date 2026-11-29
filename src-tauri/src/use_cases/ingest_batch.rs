@@ -164,10 +164,9 @@ pub fn finish_committed_batch(
         texts: Vec::new(),
     })?;
 
-    let auto_copy = store
-        .load_settings()
-        .map(|s| s.auto_copy_to_clipboard)
-        .unwrap_or(true);
+    let settings = store.load_settings().unwrap_or_default();
+    let auto_copy = settings.auto_copy_to_clipboard;
+    let locale = settings.locale;
     let copied = if count == 1 && auto_copy {
         if let Some(first) = first_image {
             match &first.rgba {
@@ -185,8 +184,8 @@ pub fn finish_committed_batch(
 
     notifier.notify(
         &batch_id,
-        "Fast Share",
-        &notification_body(&phone.name, count, copied),
+        "TossIt",
+        &notification_body(&phone.name, count, copied, &locale),
     )?;
     Ok(())
 }

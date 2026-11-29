@@ -13,6 +13,7 @@ struct SettingsPatch {
     close_to_tray: Option<bool>,
     auto_copy_to_clipboard: Option<bool>,
     theme: Option<String>,
+    locale: Option<String>,
 }
 
 pub fn update_settings(
@@ -48,6 +49,12 @@ pub fn update_settings(
             return Err(HostError::UnknownSettingsField);
         }
         settings.theme = theme;
+    }
+    if let Some(locale) = patch.locale {
+        if !crate::domain::ALLOWED_LOCALES.contains(&locale.as_str()) {
+            return Err(HostError::UnknownSettingsField);
+        }
+        settings.locale = locale;
     }
     store.save_settings(&settings)?;
     Ok(settings)

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { Settings as SettingsIcon, Smartphone } from "lucide-react";
 import { api, type WindowPrefs } from "../shared/commands";
-import { en } from "../shared/locales/en";
+import { t, useLocale } from "../shared/locales";
 import { cn } from "../shared/lib/utils";
 import { Badge } from "../shared/ui/badge";
 import { Button } from "../shared/ui/button";
@@ -32,6 +32,7 @@ export function DesktopFrame({
   /** Phones waiting to be accepted, shown as a badge on Devices. */
   pendingCount?: number;
 }): React.JSX.Element {
+  const en = useLocale();
   const [prefs, setPrefs] = React.useState<WindowPrefs>({
     snapToEdge: true,
     alwaysOnTop: false,
@@ -65,7 +66,7 @@ export function DesktopFrame({
       setPrefs(next);
     });
     const stopPair = api.onDevicePairEvent((name) => {
-      showToast(en.deviceRequestToast(name));
+      showToast(t().deviceRequestToast(name));
     });
     return () => {
       stopDock();

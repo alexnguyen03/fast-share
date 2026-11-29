@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="handle_description">Fast Share quick capture</string>
-    <string name="panel_capture">Capture and send</string>
-    <string name="panel_latest">Send latest screenshot</string>
-    <string name="panel_send_clipboard">Send clipboard text</string>
-    <string name="panel_open_app">Open Fast Share</string>
-    <string name="tile_capture">Fast Share</string>
+    <string name="handle_description">TossIt quick capture</string>
+    <string name="panel_capture">Snap &amp; Toss</string>
+    <string name="panel_latest">Toss latest screenshot</string>
+    <string name="panel_send_clipboard">Toss clipboard</string>
+    <string name="panel_open_app">Open TossIt</string>
+    <string name="tile_capture">TossIt</string>
 </resources>

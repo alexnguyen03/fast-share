@@ -28,22 +28,38 @@ pub struct PhoneRecord {
     pub requested_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-pub fn text_notification_body(phone_name: &str, copied: bool) -> String {
-    if copied {
-        format!("Text from {phone_name}. Copied, ready to paste.")
+pub fn text_notification_body(phone_name: &str, copied: bool, locale: &str) -> String {
+    if locale == "vi" {
+        if copied {
+            format!("{phone_name} vừa quăng một đoạn chữ sang. Đã copy, dán đi!")
+        } else {
+            format!("{phone_name} vừa quăng một đoạn chữ sang.")
+        }
+    } else if copied {
+        format!("{phone_name} tossed some text your way. Caught & copied!")
     } else {
-        format!("Text from {phone_name}.")
+        format!("{phone_name} tossed some text your way.")
     }
 }
 
-pub fn notification_body(phone_name: &str, count: usize, copied: bool) -> String {
-    if count == 1 {
-        if copied {
-            format!("1 image from {phone_name}. Copied, ready to paste.")
+pub fn notification_body(phone_name: &str, count: usize, copied: bool, locale: &str) -> String {
+    if locale == "vi" {
+        if count == 1 {
+            if copied {
+                format!("{phone_name} vừa quăng cho bạn 1 tấm ảnh. Đã chụp & copy sẵn!")
+            } else {
+                format!("{phone_name} vừa quăng cho bạn 1 tấm ảnh.")
+            }
         } else {
-            format!("1 image from {phone_name}.")
+            format!("{phone_name} vừa quăng cho bạn {count} tấm ảnh. Chụp gọn!")
+        }
+    } else if count == 1 {
+        if copied {
+            format!("{phone_name} just tossed an image at you. Caught & copied!")
+        } else {
+            format!("{phone_name} just tossed an image at you.")
         }
     } else {
-        format!("{count} images from {phone_name}.")
+        format!("{phone_name} just tossed {count} images at you.")
     }
 }

@@ -2,7 +2,7 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import { Laptop } from "lucide-react";
 import { api, type Destination } from "../../shared/commands";
-import { en } from "../../shared/locales/en";
+import { useLocale } from "../../shared/locales";
 import { cn } from "../../shared/lib/utils";
 import { Button } from "../../shared/ui/button";
 import { Checkbox } from "../../shared/ui/checkbox";
@@ -34,6 +34,7 @@ function TargetDialog({
   initialKnown: Destination[];
   onDone: (chosen: Destination[] | null) => void;
 }): React.JSX.Element {
+  const en = useLocale();
   const [known, setKnown] = React.useState<Destination[]>(initialKnown);
   const [ticked, setTicked] = React.useState<string[]>(() => {
     const kept = loadTargets().filter((id) => initialKnown.some((pc) => pc.pcId === id));

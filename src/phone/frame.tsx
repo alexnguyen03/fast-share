@@ -1,6 +1,6 @@
 import * as React from "react";
 import { Laptop, Send, Settings as SettingsIcon } from "lucide-react";
-import { en } from "../shared/locales/en";
+import { useLocale } from "../shared/locales";
 import { cn } from "../shared/lib/utils";
 import { Button } from "../shared/ui/button";
 import { Toaster } from "../shared/ui/toast";
@@ -29,6 +29,7 @@ export function PhoneFrame({
   header?: React.ReactNode;
   children: React.ReactNode;
 }): React.JSX.Element {
+  const en = useLocale();
   const dragRef = React.useRef<{ x: number; y: number; t: number; axis: "x" | "y" | null } | null>(null);
   const timerRef = React.useRef<number>(0);
   const [offset, setOffset] = React.useState<number>(0);

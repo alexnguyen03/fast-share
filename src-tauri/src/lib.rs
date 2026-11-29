@@ -104,7 +104,7 @@ pub fn run() {
                 if let Some(icon) = app.default_window_icon() {
                     let _ = tauri::tray::TrayIconBuilder::new()
                         .icon(icon.clone())
-                        .tooltip("Fast Share")
+                        .tooltip("TossIt")
                         .menu(&menu)
                         .show_menu_on_left_click(false)
                         .on_menu_event(|app, event| {
@@ -202,7 +202,7 @@ pub fn run() {
         })
         .invoke_handler(commands::invoke_handler())
         .run(tauri::generate_context!())
-        .expect("error while running Fast Share");
+        .expect("error while running TossIt");
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]

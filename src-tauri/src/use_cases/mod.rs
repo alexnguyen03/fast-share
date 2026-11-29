@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(clipboard.count(), 1);
         assert_eq!(
             notifier.bodies(),
-            vec!["1 image from Work iPhone. Copied, ready to paste.".to_string()]
+            vec!["Work iPhone just tossed an image at you. Caught & copied!".to_string()]
         );
 
         ingest_batch(
@@ -224,7 +224,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(clipboard.count(), 1);
-        assert_eq!(notifier.bodies()[1], "2 images from Work iPhone.");
+        assert_eq!(notifier.bodies()[1], "Work iPhone just tossed 2 images at you.");
         let batch = &store.list_batches().unwrap()[1];
         assert!(batch.images.iter().all(
             |image| image.file_name.starts_with("image-") && image.file_name.ends_with(".png")
@@ -432,7 +432,7 @@ mod tests {
         assert_eq!(store.list_batches().unwrap().len(), 1);
         assert_eq!(
             notifier.bodies(),
-            vec!["1 image from Work iPhone.".to_string()]
+            vec!["Work iPhone just tossed an image at you.".to_string()]
         );
     }
 
@@ -467,7 +467,36 @@ mod tests {
         assert_eq!(store.files.len(), 1);
         assert_eq!(
             notifier.bodies(),
-            vec!["1 image from Work iPhone.".to_string()]
+            vec!["Work iPhone just tossed an image at you.".to_string()]
+        );
+    }
+
+    #[test]
+    fn locale_setting_persists_and_localizes_notifications() {
+        let mut store = MemoryStore::new();
+        let device_id = trust_phone(&mut store);
+        let updated = update_settings(&mut store, r#"{"locale":"vi"}"#, now()).unwrap();
+        assert_eq!(updated.locale, "vi");
+        assert_eq!(
+            update_settings(&mut store, r#"{"locale":"fr"}"#, now()).unwrap_err(),
+            HostError::UnknownSettingsField
+        );
+
+        let clipboard = RecordingClipboard::new();
+        let notifier = RecordingNotifier::new();
+        ingest_batch(
+            &mut store,
+            &clipboard,
+            &notifier,
+            &device_id,
+            crate::domain::BatchId::generate(),
+            &[tiny_png()],
+            now(),
+        )
+        .unwrap();
+        assert_eq!(
+            notifier.bodies(),
+            vec!["Work iPhone vừa quăng cho bạn 1 tấm ảnh. Đã chụp & copy sẵn!".to_string()]
         );
     }
 

@@ -1,3 +1,5 @@
+import type { AppLocale } from "./locales";
+
 export type AppTheme =
   | "emerald-light"
   | "solarized-light"
@@ -73,6 +75,7 @@ export type Settings = {
   closeToTray: boolean;
   autoCopyToClipboard: boolean;
   theme: AppTheme;
+  locale: AppLocale;
 };
 
 declare global {

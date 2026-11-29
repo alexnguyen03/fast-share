@@ -1,9 +1,10 @@
 import * as React from "react";
 import type { LanInfo } from "./commands";
-import { en } from "./locales/en";
+import { t, useLocale } from "./locales";
 import { Card } from "./ui/card";
 
 export function LanStatusCard({ info }: { info: LanInfo }): React.JSX.Element {
+  const en = useLocale();
   return (
     <Card className="flex flex-col gap-1 border-0 bg-muted px-3 py-2.5 shadow-none">
       <p className="text-sm font-medium text-foreground">
@@ -25,5 +26,5 @@ export function LanStatusCard({ info }: { info: LanInfo }): React.JSX.Element {
 }
 
 export function lanSummary(info: LanInfo): string {
-  return `${en.lanThisDevice} ${info.ip} (${info.subnet})`;
+  return `${t().lanThisDevice} ${info.ip} (${info.subnet})`;
 }

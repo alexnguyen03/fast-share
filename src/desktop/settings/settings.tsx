@@ -2,7 +2,14 @@ import * as React from "react";
 import { ChevronLeft, Moon, Sun } from "lucide-react";
 import { api, type RelayView } from "../../shared/commands";
 import { buildLabel } from "../../shared/build-info";
-import { en } from "../../shared/locales/en";
+import {
+  normalizeLocale,
+  setLocale,
+  t,
+  useLocale,
+  type AppLocale,
+} from "../../shared/locales";
+import { localizeError } from "../../shared/locales/errors";
 import { cn } from "../../shared/lib/utils";
 import {
   applyTheme,
@@ -26,6 +33,7 @@ function DesktopSettingsScreen({
   initialSettings: Settings;
   onBack: () => void;
 }): React.JSX.Element {
+  const en = useLocale();
   const [pcName, setPcName] = React.useState(initialSettings.pcDisplayName);
   const [retentionDays, setRetentionDays] = React.useState(
     String(initialSettings.historyRetentionDays),
@@ -41,6 +49,9 @@ function DesktopSettingsScreen({
   );
   const [theme, setTheme] = React.useState<AppTheme>(
     initialSettings.theme ?? "emerald-light",
+  );
+  const [locale, setLocaleState] = React.useState<AppLocale>(
+    normalizeLocale(initialSettings.locale),
   );
   const [statusText, setStatusText] = React.useState("");
   const debounceRef = React.useRef<number>(0);
@@ -63,10 +74,10 @@ function DesktopSettingsScreen({
       .then((next) => {
         setRelay(next);
         setRelayText("");
-        showToast(text.trim() ? en.relaySaved : en.relayRemoved);
+        showToast(text.trim() ? t().relaySaved : t().relayRemoved);
       })
       .catch((error: unknown) => {
-        setStatusText(error instanceof Error ? error.message : String(error));
+        setStatusText(localizeError(error instanceof Error ? error.message : String(error)));
       });
   }
 
@@ -75,9 +86,9 @@ function DesktopSettingsScreen({
     setRelayTesting(true);
     void api
       .testRelay()
-      .then((ms) => showToast(en.relayTestOk(ms)))
+      .then((ms) => showToast(t().relayTestOk(ms)))
       .catch((error: unknown) => {
-        setStatusText(error instanceof Error ? error.message : String(error));
+        setStatusText(localizeError(error instanceof Error ? error.message : String(error)));
       })
       .finally(() => setRelayTesting(false));
   }
@@ -95,13 +106,19 @@ function DesktopSettingsScreen({
       .updateSettings(patch)
       .then(() => {
         if (notify) {
-          showToast(en.settingsSaved);
+          showToast(t().settingsSaved);
         }
       })
       .catch((error: unknown) => {
-        setStatusText(error instanceof Error ? error.message : en.settings);
+        setStatusText(localizeError(error instanceof Error ? error.message : t().settings));
       });
   }, []);
+
+  function selectLocale(nextLocale: AppLocale): void {
+    setLocaleState(nextLocale);
+    setLocale(nextLocale);
+    savePatch({ locale: nextLocale }, true);
+  }
 
   const scheduleTextSave = React.useCallback(
     (nextName: string, nextDays: string) => {
@@ -283,6 +300,34 @@ function DesktopSettingsScreen({
           </div>
         </Card>
 
+        <Card className="flex flex-col gap-2 bg-muted p-3">
+          <span className="text-sm font-medium text-foreground">{en.language}</span>
+          <div className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                ["en", en.languageEn],
+                ["vi", en.languageVi],
+              ] as const
+            ).map(([code, label]) => (
+              <Button
+                key={code}
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => selectLocale(code)}
+                className={cn(
+                  "rounded-lg text-xs",
+                  locale === code
+                    ? "bg-accent text-accent-foreground font-semibold"
+                    : "bg-secondary/60 text-foreground",
+                )}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        </Card>
+
         <Card className="flex flex-col gap-3 bg-muted p-3">
           <div
             onClick={() => {
@@ -427,6 +472,7 @@ export async function mountSettings(
 ): Promise<void> {
   const settings = await api.getSettings();
   applyTheme(settings.theme);
+  setLocale(settings.locale);
   const reactRoot = getOrCreateRoot(root);
   reactRoot.render(
     <DesktopSettingsScreen initialSettings={settings} onBack={onBack} />,

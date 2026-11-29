@@ -6,7 +6,8 @@ import {
   X,
 } from "lucide-react";
 import { api, type Destination } from "../../shared/commands";
-import { en } from "../../shared/locales/en";
+import { setLocale, t, useLocale } from "../../shared/locales";
+import { localizeError } from "../../shared/locales/errors";
 import { applyTheme } from "../../shared/settings";
 import {
   AlertDialog,
@@ -106,6 +107,7 @@ export async function mountPhone(
 ): Promise<void> {
   const settings = await api.getSettings();
   applyTheme(settings.theme);
+  setLocale(settings.locale);
 
   // After the OS kills the webview, pick the unsent drafts back up and reopen the editor.
   if (!restored) {
@@ -177,6 +179,7 @@ function PhoneSendScreen({
   onDiscardDrafts: () => void;
   onSelectTab: (tab: PhoneTab) => void;
 }): React.JSX.Element {
+  const en = useLocale();
   const known = initialKnown;
   const [discardOpen, setDiscardOpen] = React.useState<boolean>(false);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -226,7 +229,7 @@ function PhoneSendScreen({
     const { ok, failed } = await sendToEach(targets, (pc) => api.sendText(pc.pcId, batchId, text));
     setClipSending(false);
     if (ok.length > 0) {
-      showToast(en.textSent(joinNames(ok)));
+      showToast(t().textSent(joinNames(ok)));
       buzzIfEnabled();
     }
     if (failed.length === 0) {
@@ -236,8 +239,8 @@ function PhoneSendScreen({
     }
     setClipError(
       failed.length === 1 && failed[0].error
-        ? failed[0].error
-        : en.didNotReceiveText(joinNames(failed.map((item) => item.pc))),
+        ? localizeError(failed[0].error)
+        : t().didNotReceiveText(joinNames(failed.map((item) => item.pc))),
     );
   };
 
@@ -363,6 +366,8 @@ function PhoneSendScreen({
             />
             {clipError ? (
               <p className="m-0 text-xs text-destructive">{clipError}</p>
+            ) : clipSending ? (
+              <p className="m-0 text-xs text-muted-foreground">{en.sendingFlying}</p>
             ) : null}
             {/* Clear sits in the button row: inside the field it covered the last line of text */}
             <div className="grid grid-cols-[auto_1fr_1fr] gap-2">
@@ -523,6 +528,7 @@ async function chooseDestination(root: HTMLElement, drafts: Draft[]): Promise<vo
 }
 
 function showOffline(root: HTMLElement, drafts: Draft[]): void {
+  const en = t();
   const reactRoot = getOrCreateRoot(root);
   const leaveWithDrafts = (tab: PhoneTab): void => {
     keepDrafts(drafts);
@@ -601,15 +607,15 @@ function openEditor(root: HTMLElement, drafts: Draft[]): void {
       if (failed.length > 0) {
         const message =
           failed.length === 1 && failed[0].error
-            ? failed[0].error
-            : en.didNotReceive(joinNames(failed.map((item) => item.pc)));
+            ? localizeError(failed[0].error)
+            : t().didNotReceive(joinNames(failed.map((item) => item.pc)));
         note(message);
         throw new Error(message);
       }
       keepDrafts([]);
       const names = joinNames(ok);
       const sentMsg =
-        images.length === 1 ? `${en.sentTo(names)} · ${en.pasteReady}` : en.sentTo(names);
+        images.length === 1 ? `${t().sentTo(names)} · ${t().pasteReady}` : t().sentTo(names);
       note(sentMsg);
       showToast(sentMsg);
       void mountPhone(root, "send");

@@ -4,6 +4,7 @@ use super::error::HostError;
 
 pub const DEFAULT_RETENTION_DAYS: u32 = 7;
 pub const DEFAULT_THEME: &str = "emerald-light";
+pub const DEFAULT_LOCALE: &str = "en";
 
 pub const ALLOWED_THEMES: [&str; 6] = [
     "emerald-light",
@@ -14,12 +15,18 @@ pub const ALLOWED_THEMES: [&str; 6] = [
     "catppuccin-mocha",
 ];
 
+pub const ALLOWED_LOCALES: [&str; 2] = ["en", "vi"];
+
 fn default_true() -> bool {
     true
 }
 
 fn default_theme() -> String {
     DEFAULT_THEME.to_string()
+}
+
+fn default_locale() -> String {
+    DEFAULT_LOCALE.to_string()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +41,8 @@ pub struct Settings {
     pub auto_copy_to_clipboard: bool,
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_locale")]
+    pub locale: String,
 }
 
 impl Default for Settings {
@@ -45,6 +54,7 @@ impl Default for Settings {
             close_to_tray: true,
             auto_copy_to_clipboard: true,
             theme: DEFAULT_THEME.to_string(),
+            locale: DEFAULT_LOCALE.to_string(),
         }
     }
 }
@@ -62,6 +72,9 @@ pub fn settings_from_json(text: &str) -> Result<Settings, HostError> {
     }
     if !ALLOWED_THEMES.contains(&settings.theme.as_str()) {
         settings.theme = DEFAULT_THEME.to_string();
+    }
+    if !ALLOWED_LOCALES.contains(&settings.locale.as_str()) {
+        settings.locale = DEFAULT_LOCALE.to_string();
     }
     Ok(settings)
 }

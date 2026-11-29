@@ -1,5 +1,5 @@
 import * as React from "react";
-import { ChevronLeft, Info, Laptop, RefreshCw, Smartphone } from "lucide-react";
+import { ChevronLeft, Info, Laptop, Loader2, RefreshCw, Smartphone } from "lucide-react";
 import {
   api,
   type HistoryBatch,
@@ -9,7 +9,7 @@ import {
   type PhoneView,
   type RelayView,
 } from "../../shared/commands";
-import { en } from "../../shared/locales/en";
+import { t, useLocale } from "../../shared/locales";
 import { FirewallWarning } from "../../shared/firewall-warning";
 import { LanStatusCard } from "../../shared/lan-status";
 import {
@@ -51,7 +51,7 @@ function latestTimeForDevice(phone: PhoneView, batches: HistoryBatch[]): string 
   const match = batches.find((b) =>
     b.phoneId ? b.phoneId === phone.id : b.phoneName === phone.name,
   );
-  return match ? relativeTime(match.receivedAt) : en.noImagesYet;
+  return match ? relativeTime(match.receivedAt) : t().noImagesYet;
 }
 
 function DesktopDevicesScreen({
@@ -69,34 +69,42 @@ function DesktopDevicesScreen({
   initialLan: LanInfo;
   onBack: () => void;
 }): React.JSX.Element {
+  const en = useLocale();
   const [phones, setPhones] = React.useState<PhoneView[]>(initialPhones);
   const [status, setStatus] = React.useState<HostStatus>(initialStatus);
   const [batches, setBatches] = React.useState<HistoryBatch[]>(initialBatches);
   const [nearby, setNearby] = React.useState<NearbyPc[]>(initialNearby);
+  const [discovering, setDiscovering] = React.useState<boolean>(true);
   const [lanInfo, setLanInfo] = React.useState<LanInfo>(initialLan);
   const [showQr, setShowQr] = React.useState<boolean>(false);
   const [relay, setRelay] = React.useState<RelayView | null>(null);
   const [showLan, setShowLan] = React.useState<boolean>(false);
 
   const refresh = React.useCallback(async () => {
+    setDiscovering(true);
     void api.getRelay().then(setRelay);
-    const [nextPhones, nextStatus, nextBatches, nextNearby, nextLan] =
-      await Promise.all([
-        api.listPhones(),
-        api.hostStatus(),
-        api.listHistory(),
-        api.discoverNearbyPcs().catch(() => [] as NearbyPc[]),
-        api.lanInfo(),
-      ]);
-    setPhones(nextPhones);
-    setStatus(nextStatus);
-    setBatches(nextBatches);
-    setNearby(nextNearby);
-    setLanInfo(nextLan);
+    try {
+      const [nextPhones, nextStatus, nextBatches, nextNearby, nextLan] =
+        await Promise.all([
+          api.listPhones(),
+          api.hostStatus(),
+          api.listHistory(),
+          api.discoverNearbyPcs().catch(() => [] as NearbyPc[]),
+          api.lanInfo(),
+        ]);
+      setPhones(nextPhones);
+      setStatus(nextStatus);
+      setBatches(nextBatches);
+      setNearby(nextNearby);
+      setLanInfo(nextLan);
+    } finally {
+      setDiscovering(false);
+    }
   }, []);
 
   React.useEffect(() => {
     let cancelled = false;
+    setDiscovering(true);
     void api
       .discoverNearbyPcs()
       .then((found) => {
@@ -104,7 +112,12 @@ function DesktopDevicesScreen({
           setNearby(found);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) {
+          setDiscovering(false);
+        }
+      });
     void api.getRelay().then((next) => {
       if (!cancelled) {
         setRelay(next);
@@ -252,9 +265,16 @@ function DesktopDevicesScreen({
         </h2>
         <Card className="flex flex-col gap-1 border-transparent bg-muted px-3 py-2 shadow-none">
           {pendingPhones.length === 0 && lanOthers.length === 0 ? (
-            <p className="px-1 py-2.5 text-sm text-muted-foreground">
-              {en.noLanDevices}
-            </p>
+            discovering ? (
+              <p className="flex items-center gap-2 px-1 py-2.5 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
+                <span>{en.scanningNearby}</span>
+              </p>
+            ) : (
+              <p className="px-1 py-2.5 text-sm text-muted-foreground">
+                {en.noLanDevices}
+              </p>
+            )
           ) : (
             <>
               {pendingPhones.map((pending) => (

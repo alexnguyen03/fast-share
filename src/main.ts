@@ -1,4 +1,5 @@
 import { api } from "./shared/commands";
+import { setLocale } from "./shared/locales";
 import type { PreviewRequest } from "./desktop/preview/preview";
 import "./styles.css";
 
@@ -8,6 +9,7 @@ async function boot(): Promise<void> {
   if (!root) {
     return;
   }
+  await api.getSettings().then((s) => setLocale(s.locale)).catch(() => {});
   // Set by the Rust side when it opens the full-screen preview window.
   const previewRequest = (window as { __FS_PREVIEW__?: PreviewRequest }).__FS_PREVIEW__;
   if (previewRequest) {

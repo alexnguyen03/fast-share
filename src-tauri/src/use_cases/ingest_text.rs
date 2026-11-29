@@ -35,15 +35,14 @@ pub fn ingest_text(
         }],
     })?;
     // Inserted first: a clipboard failure must never lose the text.
-    let auto_copy = store
-        .load_settings()
-        .map(|s| s.auto_copy_to_clipboard)
-        .unwrap_or(true);
+    let settings = store.load_settings().unwrap_or_default();
+    let auto_copy = settings.auto_copy_to_clipboard;
+    let locale = settings.locale;
     let copied = auto_copy && clipboard.write_text(text).is_ok();
     notifier.notify(
         &batch_id,
-        "Fast Share",
-        &text_notification_body(&phone.name, copied),
+        "TossIt",
+        &text_notification_body(&phone.name, copied, &locale),
     )?;
     Ok(())
 }

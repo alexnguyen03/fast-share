@@ -17,7 +17,8 @@ import {
   Type,
   Undo2,
 } from "lucide-react";
-import { en } from "../../shared/locales/en";
+import { t, useLocale, type LocaleStrings } from "../../shared/locales";
+import { localizeError } from "../../shared/locales/errors";
 import { markColors, type EditorTool, type Mark } from "../../shared/tools";
 import {
   AlertDialog,
@@ -65,15 +66,17 @@ const toolIcons: Record<EditorTool, React.ReactNode> = {
 };
 
 // the dock order: shapes first, then the rest
-const DOCK_TOOLS: Array<[EditorTool, string]> = [
-  ["arrow", en.arrow],
-  ["line", en.line],
-  ["rect", en.rectangle],
-  ["ellipse", en.circle],
-  ["text", en.text],
-  ["blur", en.blur],
-  ["erase", en.erase],
-];
+function dockTools(en: LocaleStrings): Array<[EditorTool, string]> {
+  return [
+    ["arrow", en.arrow],
+    ["line", en.line],
+    ["rect", en.rectangle],
+    ["ellipse", en.circle],
+    ["text", en.text],
+    ["blur", en.blur],
+    ["erase", en.erase],
+  ];
+}
 // The picture fills the stage edge to edge; the crop grips sit on its border.
 const STAGE_PAD = 0;
 
@@ -126,6 +129,7 @@ function DoneMenuItem({
 }
 
 function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element {
+  const en = useLocale();
   const [tool, setTool] = React.useState<EditorTool>("arrow");
   // the crop frame while a grip is dragged; committed as a crop mark on release
   const cropDragRef = React.useRef<{ grip: CropGrip; rect: CropRect } | null>(null);
@@ -143,6 +147,7 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
   const textTapRef =React.useRef<{ x: number; y: number } | null>(null);
   const [sending, setSending] = React.useState<boolean>(false);
   const [statusLine, setStatusLine] = React.useState<string>("");
+  const [statusError, setStatusError] = React.useState<boolean>(false);
   const [deleteOpen, setDeleteOpen] = React.useState<boolean>(false);
   const [doneMenuOpen, setDoneMenuOpen] = React.useState<boolean>(false);
   const [discardEditsOpen, setDiscardEditsOpen] = React.useState<boolean>(false);
@@ -441,6 +446,7 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
 
   async function handleSend(): Promise<void> {
     setSending(true);
+    setStatusError(false);
     setStatusLine("");
     // Ask where to toss before the slow part, so the dialog appears at once.
     if (!(await options.chooseTargets())) {
@@ -450,14 +456,19 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
     const batchId = pendingBatchIdRef.current ?? newBatchId();
     pendingBatchIdRef.current = batchId;
     try {
+      const totalChars = options.drafts.reduce((sum, item) => sum + item.pngBase64.length, 0);
+      const isHeavy = options.drafts.length > 2 || totalChars > 4_000_000;
+      setStatusLine(isHeavy ? en.sendingHeavy : en.sendingLight);
       const images: string[] = [];
       for (const item of options.drafts) {
         images.push(await exportDraft(item));
       }
+      setStatusLine(en.sendingFlying);
       await options.onSend(batchId, images);
       pendingBatchIdRef.current = null;
     } catch (error) {
-      setStatusLine(error instanceof Error ? error.message : en.tossFailed);
+      setStatusError(true);
+      setStatusLine(localizeError(error instanceof Error ? error.message : en.tossFailed));
       setSending(false);
     }
   }
@@ -1014,7 +1025,14 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
         ) : null}
 
         {statusLine ? (
-          <p role="alert" className="m-0 text-center text-xs font-medium text-destructive">
+          <p
+            role={statusError ? "alert" : "status"}
+            className={
+              statusError
+                ? "m-0 text-center text-xs font-medium text-destructive"
+                : "m-0 text-center text-xs font-medium text-muted-foreground"
+            }
+          >
             {statusLine}
           </p>
         ) : null}
@@ -1024,7 +1042,7 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
           aria-label={en.markup}
           className="grid grid-cols-8 items-center p-1.5"
         >
-          {DOCK_TOOLS.map(([name, label]) => (
+          {dockTools(en).map(([name, label]) => (
             <Button
               key={name}
               variant="ghost"
@@ -1649,7 +1667,7 @@ async function exportDraft(item: Draft): Promise<string> {
   canvas.height = canvasHeight;
   const context = canvas.getContext("2d");
   if (!context) {
-    throw new Error(en.tossFailed);
+    throw new Error(t().tossFailed);
   }
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
@@ -1671,7 +1689,7 @@ async function exportDraft(item: Draft): Promise<string> {
   const comma = dataUrl.indexOf(",");
   const encoded = comma >= 0 ? dataUrl.slice(comma + 1) : "";
   if (!encoded) {
-    throw new Error(en.tossFailed);
+    throw new Error(t().tossFailed);
   }
   return encoded;
 }

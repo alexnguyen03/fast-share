@@ -19,5 +19,6 @@ pub use image::{validate_image_with_options, ValidImage, MAX_BATCH_IMAGES, MAX_I
 pub use qr::{parse_qr, require_lan_host, QrPayload};
 pub use relay::{mailbox_for, RelayInfo};
 pub use settings::{
-    settings_from_json, validate_name, validate_retention, Settings, ALLOWED_THEMES,
+    settings_from_json, validate_name, validate_retention, Settings, ALLOWED_LOCALES,
+    ALLOWED_THEMES,
 };
