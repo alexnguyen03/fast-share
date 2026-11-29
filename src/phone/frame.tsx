@@ -30,10 +30,15 @@ export function PhoneFrame({
   children: React.ReactNode;
 }): React.JSX.Element {
   const dragRef = React.useRef<{ x: number; y: number; t: number; axis: "x" | "y" | null } | null>(null);
+  const timerRef = React.useRef<number>(0);
   const [offset, setOffset] = React.useState<number>(0);
   // how far the body has slid, 0..1, so the header text can fade out with it
   const [progress, setProgress] = React.useState<number>(0);
   const [settling, setSettling] = React.useState<boolean>(false);
+
+  React.useEffect(() => {
+    return () => window.clearTimeout(timerRef.current);
+  }, []);
   const [entering] = React.useState<-1 | 0 | 1>(() => {
     const from = enterFrom;
     enterFrom = 0;
@@ -103,10 +108,11 @@ export function PhoneFrame({
           const flick = Math.abs(dx) > 50 && Date.now() - drag.t < 250;
           const next = neighbour(dx);
           setSettling(true);
+          window.clearTimeout(timerRef.current);
           if (next && (Math.abs(dx) > width / 3 || flick)) {
             setOffset(dx < 0 ? -width : width);
             setProgress(1);
-            window.setTimeout(() => {
+            timerRef.current = window.setTimeout(() => {
               enterFrom = dx < 0 ? 1 : -1;
               onSelectTab(next);
             }, SLIDE_MS);
@@ -114,7 +120,7 @@ export function PhoneFrame({
           }
           setOffset(0);
           setProgress(0);
-          window.setTimeout(() => setSettling(false), SLIDE_MS);
+          timerRef.current = window.setTimeout(() => setSettling(false), SLIDE_MS);
         }}
         onTouchCancel={() => {
           // the system took the gesture (e.g. a back swipe): put the screen back
@@ -122,8 +128,8 @@ export function PhoneFrame({
             setSettling(true);
             setOffset(0);
             setProgress(0);
-          setProgress(0);
-            window.setTimeout(() => setSettling(false), SLIDE_MS);
+            window.clearTimeout(timerRef.current);
+            timerRef.current = window.setTimeout(() => setSettling(false), SLIDE_MS);
           }
           dragRef.current = null;
         }}

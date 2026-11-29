@@ -1,13 +1,14 @@
 package com.alexnguyen03.fastshare
 
 import android.annotation.SuppressLint
-import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -19,30 +20,36 @@ import android.widget.FrameLayout
 import kotlin.math.abs
 
 /**
- * Slim pill on a screen edge. Tap or swipe inward opens the panel; long-press then drag moves it.
- * The touch strip is wider than the pill so it is easy to hit, and it is excluded from the
- * system Back gesture.
+ * Slim pill on a screen edge drawn with standard `TYPE_APPLICATION_OVERLAY` (no AccessibilityService).
+ * Tap or swipe inward opens the panel; long-press then drag moves it. Android 12+ banking windows that
+ * set `hideOverlayWindows(true)` automatically hide this pill while in front and restore it afterward.
  */
 class EdgeHandle(
-  private val service: AccessibilityService,
+  private val ctx: Context,
   private val onOpen: (handle: EdgeHandle) -> Unit,
 ) {
-  private val wm = service.getSystemService(AccessibilityService.WINDOW_SERVICE) as WindowManager
-  private val density = service.resources.displayMetrics.density
+  private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+  private val density = ctx.resources.displayMetrics.density
   private val handler = Handler(Looper.getMainLooper())
-  private val onRight = OverlayPrefs.side(service) == "right"
+  private val onRight = OverlayPrefs.side(ctx) == "right"
   private val stripW = (24 * density).toInt()
   private val stripH = (96 * density).toInt()
   private var view: FrameLayout? = null
+  private val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+  } else {
+    @Suppress("DEPRECATION")
+    WindowManager.LayoutParams.TYPE_PHONE
+  }
   private val params = WindowManager.LayoutParams(
     stripW,
     stripH,
-    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+    overlayType,
     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
     PixelFormat.TRANSLUCENT,
   ).apply {
     gravity = Gravity.TOP or if (onRight) Gravity.END else Gravity.START
-    this.y = clampY((OverlayPrefs.y(service) * service.resources.displayMetrics.heightPixels).toInt())
+    this.y = clampY((OverlayPrefs.y(ctx) * screenHeight()).toInt())
   }
 
   val isRight get() = onRight
@@ -51,16 +58,16 @@ class EdgeHandle(
 
   @SuppressLint("ClickableViewAccessibility")
   fun show() {
-    if (view != null) return
-    val pill = View(service).apply {
+    if (view != null || !Settings.canDrawOverlays(ctx)) return
+    val pill = View(ctx).apply {
       background = GradientDrawable().apply {
         cornerRadius = 2 * density
-        setColor(Palette(service).handle)
+        setColor(Palette(ctx).handle)
       }
     }
-    val root = FrameLayout(service).apply {
+    val root = FrameLayout(ctx).apply {
       alpha = IDLE_ALPHA
-      contentDescription = service.getString(R.string.handle_description)
+      contentDescription = ctx.getString(R.string.handle_description)
       addView(
         pill,
         FrameLayout.LayoutParams((4 * density).toInt(), (56 * density).toInt()).apply {
@@ -81,7 +88,7 @@ class EdgeHandle(
     var downY = 0f
     var dragging = false
     var opened = false
-    val slop = ViewConfiguration.get(service).scaledTouchSlop
+    val slop = ViewConfiguration.get(ctx).scaledTouchSlop
     val longPress = Runnable {
       dragging = true
       root.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -117,7 +124,8 @@ class EdgeHandle(
           handler.removeCallbacks(longPress)
           root.alpha = IDLE_ALPHA
           if (dragging) {
-            OverlayPrefs.saveY(service, params.y.toFloat() / service.resources.displayMetrics.heightPixels)
+            val h = screenHeight().coerceAtLeast(1)
+            OverlayPrefs.saveY(ctx, params.y.toFloat() / h)
           } else if (!opened && abs(event.rawX - downX) <= slop && abs(event.rawY - downY) <= slop) {
             open()
           }
@@ -157,9 +165,18 @@ class EdgeHandle(
     view?.let { runCatching { wm.updateViewLayout(it, params) } }
   }
 
+  private fun screenHeight(): Int {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      wm.currentWindowMetrics.bounds.height()
+    } else {
+      ctx.resources.displayMetrics.heightPixels
+    }
+  }
+
   private fun clampY(y: Int): Int {
-    val max = service.resources.displayMetrics.heightPixels - stripH - (48 * density).toInt()
-    return y.coerceIn((48 * density).toInt(), max.coerceAtLeast((48 * density).toInt()))
+    val minPad = (48 * density).toInt()
+    val max = screenHeight() - stripH - minPad
+    return y.coerceIn(minPad, max.coerceAtLeast(minPad))
   }
 
   companion object {

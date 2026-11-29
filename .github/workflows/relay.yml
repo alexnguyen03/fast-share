@@ -7,13 +7,10 @@ on:
   pull_request:
     paths:
       - "relay/**"
+      - "docs/relay.md"
       - ".github/workflows/relay.yml"
   push:
-    branches: ["**"]
     tags: ["relay-v*"]
-    paths:
-      - "relay/**"
-      - ".github/workflows/relay.yml"
 
 concurrency:
   group: relay-${{ github.ref }}
@@ -30,9 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: relay -> target
+      - run: cargo clippy --manifest-path relay/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path relay/Cargo.toml
 
   build:

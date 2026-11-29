@@ -83,7 +83,9 @@ declare global {
       getOverlayState(): string;
       setOpenOnScreenshot(open: boolean): void;
       setOverlay(enabled: boolean, side: string): void;
-      openAccessibilitySettings(): void;
+      openOverlaySettings(): void;
+      requestQuickTile?(): void;
+      openDeveloperSettings?(): void;
       openAppInfo(): void;
       openAutostart(): void;
       vibrateSuccess(): void;

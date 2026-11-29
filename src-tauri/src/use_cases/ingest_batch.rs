@@ -1,10 +1,15 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
 use chrono::{DateTime, Utc};
 
 use crate::domain::{
-    notification_body, validate_image, BatchId, DeviceId, DeviceTrust, HostError, ImageId,
+    notification_body, validate_image_with_options, BatchId, DeviceId, DeviceTrust, HostError,
     PhoneRecord, ValidImage, MAX_BATCH_IMAGES,
 };
 use crate::ports::{Clipboard, HistoryBatch, ImageRecord, Notifier, Store};
+
+const MAX_DECODE_WORKERS: usize = 4;
 
 pub(super) fn trusted_phone(
     store: &impl Store,
@@ -46,22 +51,42 @@ pub fn decode_batch_images(images: &[Vec<u8>]) -> Result<Vec<ValidImage>, HostEr
         return Err(HostError::ImageUndecodable);
     }
     if images.len() == 1 {
-        return Ok(vec![validate_image(&images[0])?]);
+        return Ok(vec![validate_image_with_options(&images[0], true)?]);
     }
+    let worker_count = images.len().min(MAX_DECODE_WORKERS);
+    let next_index = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<Result<ValidImage, HostError>>>> =
+        (0..images.len()).map(|_| Mutex::new(None)).collect();
+
     std::thread::scope(|scope| {
-        let handles: Vec<_> = images
-            .iter()
-            .map(|bytes| scope.spawn(move || validate_image(bytes)))
-            .collect();
-        let mut validated = Vec::with_capacity(handles.len());
-        for handle in handles {
-            validated.push(handle.join().map_err(|_| HostError::ImageUndecodable)??);
+        for _ in 0..worker_count {
+            scope.spawn(|| loop {
+                let idx = next_index.fetch_add(1, Ordering::Relaxed);
+                if idx >= images.len() {
+                    break;
+                }
+                // Multi-image batches are never copied to the clipboard, so drop raw RGBA early.
+                let res = validate_image_with_options(&images[idx], false);
+                if let Ok(mut slot) = slots[idx].lock() {
+                    *slot = Some(res);
+                }
+            });
         }
-        Ok(validated)
-    })
+    });
+
+    let mut validated = Vec::with_capacity(images.len());
+    for slot in slots {
+        let outcome = slot
+            .into_inner()
+            .map_err(|_| HostError::ImageUndecodable)?
+            .ok_or(HostError::ImageUndecodable)?;
+        validated.push(outcome?);
+    }
+    Ok(validated)
 }
 
-pub fn commit_validated_batch(
+#[cfg(test)]
+fn commit_validated_batch(
     store: &mut impl Store,
     clipboard: &impl Clipboard,
     notifier: &impl Notifier,
@@ -70,32 +95,66 @@ pub fn commit_validated_batch(
     images: &[ValidImage],
     now: DateTime<Utc>,
 ) -> Result<(), HostError> {
-    if authorize_batch(store, device_id, &batch_id, images.len())? {
-        return Ok(());
-    }
-    let phone = store.get_phone(device_id)?.ok_or(HostError::UnknownPhone)?;
+    use crate::domain::ImageId;
     let mut records = Vec::with_capacity(images.len());
     for image in images {
         let image_id = ImageId::generate();
         let file_name = format!("image-{}.png", image_id.as_str());
-        store.put_image(&file_name, &image.png)?;
-        records.push(ImageRecord {
-            id: image_id,
-            file_name,
-            pinned: false,
-        });
+        records.push((
+            ImageRecord {
+                id: image_id,
+                file_name,
+                pinned: false,
+            },
+            image,
+        ));
     }
+    if authorize_batch(store, device_id, &batch_id, images.len())? {
+        return Ok(());
+    }
+    for (record, image) in &records {
+        store.put_image(&record.file_name, &image.png)?;
+    }
+    let image_records: Vec<ImageRecord> = records.into_iter().map(|(r, _)| r).collect();
+    finish_committed_batch(
+        store,
+        clipboard,
+        notifier,
+        CommittedBatch {
+            device_id,
+            batch_id,
+            records: image_records,
+            first_image: images.first(),
+            now,
+        },
+    )
+}
 
+pub struct CommittedBatch<'a> {
+    pub device_id: &'a DeviceId,
+    pub batch_id: BatchId,
+    pub records: Vec<ImageRecord>,
+    pub first_image: Option<&'a ValidImage>,
+    pub now: DateTime<Utc>,
+}
+
+pub fn finish_committed_batch(
+    store: &mut impl Store,
+    clipboard: &impl Clipboard,
+    notifier: &impl Notifier,
+    batch: CommittedBatch<'_>,
+) -> Result<(), HostError> {
+    let CommittedBatch {
+        device_id,
+        batch_id,
+        records,
+        first_image,
+        now,
+    } = batch;
+    let phone = store.get_phone(device_id)?.ok_or(HostError::UnknownPhone)?;
     let count = records.len();
-    let auto_copy = store
-        .load_settings()
-        .map(|s| s.auto_copy_to_clipboard)
-        .unwrap_or(true);
-    if count == 1 && auto_copy {
-        let first = &images[0];
-        clipboard.write_rgba(first.width, first.height, &first.rgba, &first.png)?;
-    }
-
+    // Stored before touching the clipboard: a locked or headless clipboard must never lose an
+    // incoming image or leave an unindexed PNG file behind on disk.
     store.insert_batch(HistoryBatch {
         id: batch_id.clone(),
         phone_id: device_id.clone(),
@@ -104,10 +163,30 @@ pub fn commit_validated_batch(
         images: records,
         texts: Vec::new(),
     })?;
+
+    let auto_copy = store
+        .load_settings()
+        .map(|s| s.auto_copy_to_clipboard)
+        .unwrap_or(true);
+    let copied = if count == 1 && auto_copy {
+        if let Some(first) = first_image {
+            match &first.rgba {
+                Some(rgba) => clipboard
+                    .write_rgba(first.width, first.height, rgba, &first.png)
+                    .is_ok(),
+                None => clipboard.write_png(&first.png).is_ok(),
+            }
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
     notifier.notify(
         &batch_id,
         "Fast Share",
-        &notification_body(&phone.name, count),
+        &notification_body(&phone.name, count, copied),
     )?;
     Ok(())
 }
@@ -125,10 +204,7 @@ pub fn ingest_batch(
     if authorize_batch(store, device_id, &batch_id, images.len())? {
         return Ok(());
     }
-    let mut validated = Vec::with_capacity(images.len());
-    for bytes in images {
-        validated.push(validate_image(bytes)?);
-    }
+    let validated = decode_batch_images(images)?;
     commit_validated_batch(
         store, clipboard, notifier, device_id, batch_id, &validated, now,
     )

@@ -49,15 +49,11 @@ function DesktopSettingsScreen({
   const [relayTesting, setRelayTesting] = React.useState(false);
 
   React.useEffect(() => {
-    let stop: (() => void) | undefined;
     const reload = (): void => {
       void api.getRelay().then(setRelay);
     };
     reload();
-    void api.onRelayChanged(reload).then((unlisten) => {
-      stop = unlisten;
-    });
-    return () => stop?.();
+    return api.onRelayChanged(reload);
   }, []);
 
   function saveRelay(text: string): void {

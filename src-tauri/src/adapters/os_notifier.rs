@@ -1,9 +1,29 @@
 use std::hash::{Hash, Hasher};
+use std::sync::{Mutex, OnceLock};
 
-use tauri::{Emitter, Manager};
+use tauri::Emitter;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use tauri::Manager;
 
 use crate::domain::{BatchId, HostError};
 use crate::ports::Notifier;
+
+static LAST_BATCH: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn remember_batch(batch_id: &str) {
+    if let Ok(mut guard) = LAST_BATCH.get_or_init(Default::default).lock() {
+        *guard = Some(batch_id.to_string());
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn take_last_notified_batch() -> Option<String> {
+    LAST_BATCH
+        .get_or_init(Default::default)
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take())
+}
 
 pub struct OsNotifier {
     app: tauri::AppHandle,
@@ -28,6 +48,7 @@ fn notification_id(batch_id: &BatchId) -> i32 {
 impl Notifier for OsNotifier {
     fn notify(&self, batch_id: &BatchId, title: &str, body: &str) -> Result<(), HostError> {
         use tauri_plugin_notification::NotificationExt;
+        remember_batch(batch_id.as_str());
         self.app
             .notification()
             .builder()
@@ -42,7 +63,7 @@ impl Notifier for OsNotifier {
     }
 }
 
-#[allow(dead_code)]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn focus_batch(app: &tauri::AppHandle, batch_id: &str) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();

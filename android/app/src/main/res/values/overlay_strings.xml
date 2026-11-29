@@ -5,4 +5,5 @@
     <string name="panel_latest">Send latest screenshot</string>
     <string name="panel_send_clipboard">Send clipboard text</string>
     <string name="panel_open_app">Open Fast Share</string>
+    <string name="tile_capture">Fast Share</string>
 </resources>

@@ -43,6 +43,7 @@ pub trait Store: Send {
     fn get_phone(&self, id: &DeviceId) -> Result<Option<PhoneRecord>, HostError>;
     fn upsert_phone(&mut self, phone: PhoneRecord) -> Result<(), HostError>;
     fn list_phones(&self) -> Result<Vec<PhoneRecord>, HostError>;
+    #[cfg_attr(not(test), allow(dead_code))]
     fn put_image(&mut self, file_name: &str, png: &[u8]) -> Result<(), HostError>;
     fn read_image(&self, file_name: &str) -> Result<Vec<u8>, HostError>;
     fn remove_image_file(&mut self, file_name: &str) -> Result<(), HostError>;

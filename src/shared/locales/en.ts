@@ -162,6 +162,7 @@ export const en = {
   blur: "Blur",
   erase: "Eraser",
   deleteImage: "Delete image",
+  editLater: "Edit later",
   deleteImageConfirm: "Drop this image from the toss?",
   addImage: "Add image",
   vibrateAfterSend: "Vibrate after a toss",
@@ -181,12 +182,18 @@ export const en = {
   openOnScreenshot: "Open Fast Share after a screenshot",
   handleSideLeft: "Left",
   handleSideRight: "Right",
-  quickCaptureSetup: "Turn on Fast Share in Accessibility to show the handle.",
+  quickCaptureSetup:
+    "Allow Display over other apps so Fast Share can show the edge handle (no Accessibility service required).",
   quickCaptureNotRunning:
-    "Accessibility is on but Fast Share is not running, so the handle cannot show. Turn the Fast Share switch off and on again. On Xiaomi also allow Autostart and set Battery saver to No restrictions, or the system stops it when you leave the app.",
-  quickCaptureRestricted: "If the switch is greyed out, open App info, tap ⋮ and choose Allow restricted settings.",
+    "The quick capture service is stopped. Toggle the switch off and on again. On Xiaomi also allow Autostart and set Battery saver to No restrictions.",
+  allowOverlayPermission: "Allow display over apps",
+  addQuickTile: "Add Quick Settings tile",
+  quickTileHint:
+    "You can also capture from the Fast Share tile in your notification shade without keeping the edge handle on.",
+  adbActiveWarning:
+    "USB or wireless debugging is turned on. Turn it off after installing if banking apps refuse to open.",
+  openDeveloperOptions: "Developer options",
   openAppInfo: "App info",
-  openAccessibility: "Accessibility",
   quickCaptureXiaomi: "On Xiaomi, turn on Autostart and set Battery saver to No restrictions for Fast Share, then lock the app in Recents (long-press its card, tap the lock). Otherwise swiping it away stops the handle.",
   openAutostart: "Autostart",
   red: "Red",

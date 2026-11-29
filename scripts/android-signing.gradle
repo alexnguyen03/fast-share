@@ -1,7 +1,8 @@
 import java.util.Properties
 
+def ciPropsFile = rootProject.file("keystore.properties")
+def userReleasePropsFile = file("${System.getProperty("user.home")}/.fast-share/android-release.properties")
 def debugStore = file("${System.getProperty("user.home")}/.android/debug.keystore")
-def propsFile = rootProject.file("keystore.properties")
 
 android {
     signingConfigs {
@@ -12,9 +13,10 @@ android {
         create("release") {
             enableV1Signing true
             enableV2Signing true
-            if (propsFile.exists()) {
+            def activeProps = ciPropsFile.exists() ? ciPropsFile : (userReleasePropsFile.exists() ? userReleasePropsFile : null)
+            if (activeProps != null) {
                 def props = new Properties()
-                propsFile.withInputStream { props.load(it) }
+                activeProps.withInputStream { props.load(it) }
                 keyAlias = props["keyAlias"]
                 keyPassword = props["password"]
                 storeFile = file(props["storeFile"])

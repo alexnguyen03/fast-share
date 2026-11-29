@@ -2,20 +2,20 @@
 
 Send marked-up phone screenshots to a computer on the same Wi-Fi and paste them.
 
-Fast Share is for the moment you are testing on a phone and need the picture on the PC you are working at. Share one or more images from Photos, crop or mark them, and send them to one chosen computer. That computer notifies you, stores the files, and can place a single image on the clipboard.
+Fast Share is for the moment you are testing on a phone and need the picture on the PC you are working at. Share one or more images (or clipboard text) from your phone, crop or mark them, and send them to one or more chosen computers. Each destination computer notifies you, stores the files, and can place a single image or text on the clipboard.
 
 [LocalSend](https://localsend.org) already moves files between nearby devices. Fast Share starts after that: the image is annotated on the phone, then ready to paste on the destination PC.
 
 ## Status
 
-The Tauri app receives images on the computer, keeps history for a configurable number of days, and sends marked-up images from the phone UI. The iOS share extension is Swift source in `share-extension/`. Attach it again after generating the Xcode project.
+The Tauri app receives images and text on the computer, keeps history for a configurable number of days, and sends marked-up images or text from the phone UI. The iOS share extension is Swift source in `share-extension/`. Attach it again after generating the Xcode project.
 
 Clients:
 
 - iPhone, and the same phone UI on Android
 - Windows, macOS, and Linux
 
-The Photos share sheet is the iOS share extension. Android registers a share target too, and adds a slim edge handle (quick capture) that screenshots the screen and opens the editor. There is no cloud relay and no account.
+The Photos share sheet is the iOS share extension. Android registers a share target too, and adds a slim edge handle (quick capture) that screenshots the screen and opens the editor. There is no hosted cloud service and no account; when Wi-Fi is isolated or remote, you can optionally point your computer at a stateless self-hosted end-to-end encrypted relay (`relay/`, see [`docs/relay.md`](docs/relay.md)).
 
 ## Build
 
@@ -111,7 +111,7 @@ npm run tauri android init
 npm run tauri android dev
 ```
 
-`tauri android dev` installs the phone UI on an emulator or a USB device. Use it to scan a computer QR code and confirm the computer is listed. The Android share sheet and the quick-capture edge handle are native code in `android/`, not under `gen/`: `npm run android:setup` (also part of `android:apk`) copies it into `src-tauri/gen/android` after every `tauri android init`. To show the handle, open Settings in the app and turn on Fast Share under Accessibility. On Android 13+ with a sideloaded APK, first open App info, tap the three dots and choose Allow restricted settings.
+`tauri android dev` installs the phone UI on an emulator or a USB device. Use it to scan a computer QR code and confirm the computer is listed. The Android share sheet, Quick Settings tile, and quick-capture edge handle are native code in `android/`, not under `gen/`: `npm run android:setup` (also part of `android:apk`) copies it into `src-tauri/gen/android` after every `tauri android init`. To show the edge handle, open Settings in the app and allow **Display over other apps** (Fast Share does not use an `AccessibilityService`, so banking apps that block third-party accessibility services continue to work). You can also add the **Fast Share** Quick Settings tile to capture without keeping the handle on.
 
 To put a sideload APK on a real phone:
 
@@ -120,7 +120,7 @@ npm run tauri android init
 npm run android:apk
 ```
 
-That signs an arm64 release APK with the local Android debug keystore (needed because Android will not install an unsigned package) and stamps it with the git hash and the build time. The file is copied to:
+That signs an arm64 release APK with a persistent release keystore in `~/.fast-share/android-release.keystore` (auto-created on first run so the APK does not carry the `CN=Android Debug` certificate) and stamps it with the git hash and the build time. The file is copied to:
 
 `dist-apk/fast-share-<version>-<git hash>-<YYYYMMDD-HHmm>.apk`
 
@@ -184,15 +184,16 @@ Android 11 or later, with the phone and the computer on the same Wi-Fi. This rep
 
 On HyperOS, `tauri android dev` may print `Injecting input events requires … INJECT_EVENTS` after the install. The app is still installed and started. Turn on USB debugging (Security settings) to silence it.
 
-After a reinstall Android may switch the Fast Share Accessibility service off. If the edge handle is missing, turn it on again under Accessibility → Downloaded apps → Fast Share. On Xiaomi, lock the app card in Recents so swiping it away does not stop the service.
+After installing over `adb`, turn off **USB debugging / Wireless debugging** if banking apps on your phone check developer debugging flags. On Xiaomi, turn on Autostart, set Battery saver to No restrictions, and lock the app card in Recents so swiping it away does not stop the quick-capture service.
 
 ## Device builds
 
-GitHub Actions builds a portable Windows executable and an unsigned iOS app for this version. The signed iOS app is built only after the four signing secrets below are set. Android is not built.
+GitHub Actions builds a portable Windows executable, a signed Android APK, and an unsigned iOS app for this version. The signed iOS app is built only after the four signing secrets below are set.
 
 The workflow is [`.github/workflows/build.yml`](.github/workflows/build.yml). It runs on a push that changes the app, and from the Actions tab with **Run workflow** once that file is on the default branch. Download the artifacts from the run:
 
 - `fast-share-windows` — `fast-share.exe`. Run it. It does not install.
+- `fast-share-android` — `fast-share-*.apk` (signed with repository Android keystore secrets when configured, or a temporary debug key otherwise).
 - `fast-share-ios-unsigned` — `FastShare-unsigned.ipa`. This file has no Apple signature.
 - `fast-share-ios` — `FastShare.ipa`, only after the signing secrets exist.
 

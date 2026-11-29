@@ -96,9 +96,9 @@ jobs:
             printf 'keyAlias=%s\npassword=%s\nstoreFile=%s\n' "$KEY_ALIAS" "$KEYSTORE_PASSWORD" "$RUNNER_TEMP/release.keystore" > src-tauri/gen/android/keystore.properties
             echo "Signing with the release keystore from the repository secrets."
           else
-            mkdir -p ~/.android
-            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            echo "::notice::No Android keystore secrets, so this APK is signed with a temporary key. Installing it over a build signed with another key needs an uninstall first, which deletes the app's data."
+            keytool -genkeypair -keystore "$RUNNER_TEMP/ephemeral-release.keystore" -storepass fastshare-ci -alias fastshare -keypass fastshare-ci -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Fast Share,O=Fast Share,C=VN"
+            printf 'keyAlias=fastshare\npassword=fastshare-ci\nstoreFile=%s\n' "$RUNNER_TEMP/ephemeral-release.keystore" > src-tauri/gen/android/keystore.properties
+            echo "::notice::No Android keystore secrets, so this APK is signed with a temporary release key. Installing it over a build signed with another key needs an uninstall first, which deletes the app's data."
           fi
       - name: Build the APK (stamped with the git hash and build time)
         run: node scripts/build-apk.mjs

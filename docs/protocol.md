@@ -1,8 +1,8 @@
 # Protocol
 
-Fast Share moves images from a phone to one computer on the same Wi-Fi. The computer is the host. The phone never opens a public relay.
+Fast Share moves images and text from a phone to paired computers over the local Wi-Fi network, or optionally through a stateless self-hosted relay (`relay/`, see `relay.md`) when the LAN path is unavailable. The computer is the host. There is no hosted cloud service.
 
-Identifiers are stable ids, not IP addresses. `DeviceId`, `PcId`, and `BatchId` are distinct types.
+Identifiers are stable ids, not IP addresses. `DeviceId`, `PcId`, `BatchId`, `ImageId`, and `TextId` are distinct types.
 
 ## Identity and trust
 
@@ -26,7 +26,7 @@ The computer must accept a phone before any content is stored. A phone whose key
 
 **B. Nearby, no QR.** The phone takes the computer's key from mDNS (or from `/v2/identity` for a typed address). Because that key is not authenticated, both screens show a six-digit code computed from the handshake hash, and the user accepts on the computer only if the codes match. A mismatch means someone is in the middle: the user rejects and nothing is stored.
 
-In both cases the computer sends `paired` (followed by `relay` when it has one, so the phone can reach it later from outside the Wi-Fi) or `rejected` over the same open channel; the phone waits up to two minutes. Requests that are not answered in two minutes are dropped. At most 5 requests wait at once, and one address may start at most 10 pairing attempts a minute.
+In both cases the computer sends `paired` (followed by `relay` when it has one, so the phone can reach it later from outside the Wi-Fi) or `rejected` over the same open channel; the phone waits up to two minutes. Requests that are not answered in two minutes are dropped. At most 5 requests wait at once, and each LAN source IP (and the relay path independently) may start at most 10 pairing attempts a minute.
 
 The desktop Devices screen and the phone Devices screen both show this device's IPv4 address, `/24` subnet, and usable interface list so a subnet mismatch is visible before pairing. When a connection fails, the phone reports the specific cause:
 - Different subnet / double NAT when the phone IPv4 and computer IPv4 are on different `/24` networks. The error names both addresses. Cellular / `rmnet` interfaces are ignored when choosing the phone's LAN IP.
@@ -35,44 +35,45 @@ The desktop Devices screen and the phone Devices screen both show this device's 
 - Filtered multicast (IGMP snooping) when mDNS returns no hosts on Wi-Fi, prompting the user to enter the `IP:port` shown under the QR code.
 - On Windows, if the active network profile is `Public` and no inbound firewall rule exists for Fast Share, the desktop UI warns the user and offers a one-click action to add the firewall rule.
 
-Forgetting a device removes trust; the next visit needs a new pairing. One send has one destination computer. Switching destination does not move images already stored on the previous computer.
+Forgetting a device removes trust; the next visit needs a new pairing. Each wire session has one destination computer (`pcId`); when the user selects multiple paired computers in the phone UI, the phone sends over an independent encrypted session per computer. Switching destination does not move items already stored on a previous computer.
 
 ## Send a batch
 
-The phone shares one or more images from Photos, edits them, then sends the edited bytes over the channel: `begin-images { batchId, count }`, then for each image `item { size }` and its `chunk` messages, then `end`. The computer answers `ack` or `error { code }`.
+The phone shares one or more images from Photos (or Android's share sheet / quick capture), edits them, then sends the edited bytes over the channel: `begin-images { batchId, count }`, then for each image `item { size }` and its `chunk` messages, then `end`. The computer answers `ack` or `error { code }`.
 
-The computer checks that the sender's key is trusted and the image count (1 through 20) before reading the bytes. It accepts the batch only when every image is at most 20 MiB, the batch is at most 100 MiB, neither dimension exceeds 8192, and every image decodes. All limits are enforced after decryption. A repeated `batchId` from the same device is a no-op that is acknowledged without storing duplicates, overwriting the clipboard, or sending another notification. For a new batch it validates the whole batch before writing any file, re-encodes each image as PNG, and names the file `image-{imageId}.png`.
+The computer checks that the sender's key is trusted and the image count (1 through 20) before reading the bytes. It accepts the batch only when every image is at most 20 MiB, the batch is at most 100 MiB, neither dimension exceeds 8192 (up to 256 MiB decoded RGBA), and every image decodes. All limits are enforced after decryption. A repeated `batchId` from the same device is a no-op that is acknowledged without storing duplicates, overwriting the clipboard, or sending another notification. For a new batch it validates and re-encodes every image as PNG (`Rgb8` when opaque, `Rgba8` when translucent) before committing the batch, naming each file `image-{imageId}.png`.
 
 ## Send text
 
-The phone can also send plain text (for example the clipboard): `begin-text { batchId, size }`, then `chunk` messages, then `end`. The computer requires `text` to be UTF-8, contain something other than whitespace and no NUL character, and be at most 1 MiB. A repeated `batchId` is a no-op. A new text is stored in the history (inline in `history.json`, as `texts` on the batch), copied to the computer clipboard when `autoCopyToClipboard` is on, and announced with a notification. Failing to write the clipboard never loses the text. Text is not pinnable and expires with the retention window like images.
+The phone can also send plain text (for example the clipboard): `begin-text { batchId, size }`, then `chunk` messages, then `end`. The computer requires `text` to be UTF-8, contain something other than whitespace and no NUL character, and be at most 1 MiB. A repeated `batchId` is a no-op. A new text is stored in the history (inline in `history.json`, as `texts` on the batch), copied to the computer clipboard when `autoCopyToClipboard` is on, and announced with a notification. Failing to write the clipboard never loses the text. Text items can be pinned (surviving retention purges and `delete_all`) and marked sensitive or non-sensitive in history.
 
 Error codes: `not-trusted`, `expired`, `busy`, `too-large`, `invalid`, `internal`.
 
-If the computer app is closed, asleep, or not on the same Wi-Fi, the send fails on the phone and can be retried. The phone does not keep a silent queue.
+If the computer app is closed, asleep, or unreachable over both Wi-Fi and its configured relay, the send fails on the phone and can be retried. The phone does not keep a silent queue.
 
 ## After receive
 
-The computer writes each image under its app data directory, outside Desktop and Documents, and records the batch in history.
+The computer writes each image under its app data directory, outside Desktop and Documents, and records the batch in history before touching the OS clipboard so a locked or headless clipboard never drops a received batch.
 
-A batch with one image is copied to the clipboard. A batch with several images shows one notification and does not replace the clipboard. The user copies the selected history image.
+A batch with one image is copied to the clipboard when `autoCopyToClipboard` is enabled. A batch with several images shows one notification and does not replace the clipboard. The user copies the selected history image.
 
 The notification text is:
 
-- `1 image from {phone}. Copied, ready to paste.`
-- `{count} images from {phone}.`
+- `1 image from {phone}. Copied, ready to paste.` (single image when copied to the clipboard)
+- `1 image from {phone}.` (single image when `autoCopyToClipboard` is off or the clipboard write failed)
+- `{count} images from {phone}.` (multi-image batch)
 
 The lock screen does not show the image contents. Choosing the notification opens that batch in history.
 
 ## Settings
 
-Settings live in `settings.json` in the app data directory, separate from the image folder. The computer owns this file.
+Settings live in `settings.json` in the app data directory, separate from the image folder.
 
 Each field has a default. An older file that lacks a new field still loads. A settings update is a partial patch. Unknown keys are rejected.
 
-The first field is `historyRetentionDays` in the JSON file (`history_retention_days` in Rust). The default is 7. Allowed values are 1 through 90. Expired batches are purged when the store opens and periodically while the desktop host runs. Lowering the value deletes images older than the new limit immediately. Raising it deletes nothing. If `settings.json` on disk has an out-of-range value, loading clamps it back to 7 and rewrites the file.
+The first field is `historyRetentionDays` in the JSON file (`history_retention_days` in Rust). The default is 7. Allowed values are 1 through 90. Expired unpinned batches and items are purged when the store opens and periodically while the desktop host runs. Lowering the value deletes unpinned items older than the new limit immediately. Raising it deletes nothing. If `settings.json` on disk has an out-of-range value, loading clamps it back to 7 and rewrites the file.
 
-`pcDisplayName` defaults to `My PC`. Boolean settings include `autoStartWithOs` (default `false`), `closeToTray` (default `true`), and `autoCopyToClipboard` (default `true`). A patch may send any subset of these fields. Unknown keys are rejected. Loading an older file still fills missing fields from the defaults and ignores keys this version does not know.
+`pcDisplayName` defaults to `My PC`. `theme` defaults to `emerald-light` (allowed palettes in `ALLOWED_THEMES`). Boolean settings include `autoStartWithOs` (default `false`), `closeToTray` (default `true`), and `autoCopyToClipboard` (default `true`). A patch may send any subset of these fields. Unknown keys are rejected. Loading an older file still fills missing fields from the defaults and ignores keys this version does not know.
 
 ## UI copy
 

@@ -144,5 +144,6 @@ pub fn browse_hosts(timeout: Duration) -> Vec<DiscoveredHost> {
             }
         }
     }
+    let _ = daemon.shutdown();
     hosts
 }

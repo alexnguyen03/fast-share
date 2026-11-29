@@ -135,7 +135,7 @@ export async function mountPhone(
     });
     window.addEventListener("visibilitychange", refreshInbox);
     window.addEventListener("focus", refreshInbox);
-    window.setInterval(refreshInbox, 2500);
+    window.addEventListener("pageshow", refreshInbox);
   }
   // Cold start: the panel launched the app before this page could hear the event.
   if (window.__FAST_SHARE_ANDROID__?.takeClipboardRequest()) {

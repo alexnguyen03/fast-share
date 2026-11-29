@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,8 @@ use tokio::sync::{mpsc, oneshot};
 /// One Noise message is at most 65 535 bytes; leave room for the WebSocket framing.
 const MAX_FRAME: usize = 70_000;
 const PING_EVERY: Duration = Duration::from_secs(25);
+const MAX_TRACKED_IPS: usize = 4_096;
+const DESKTOP_CONNECTS_PER_MINUTE: usize = 12;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -49,7 +52,36 @@ struct Mailbox {
     control: mpsc::Sender<String>,
     /// Tells a replaced control socket apart from the current one when it ends.
     generation: u64,
-    sessions: usize,
+    /// Shared across control-socket reconnects so in-flight pipes stay counted accurately.
+    sessions: Arc<AtomicUsize>,
+}
+
+struct SessionGuard(Arc<AtomicUsize>);
+
+impl SessionGuard {
+    fn try_acquire(counter: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
+        let mut current = counter.load(Ordering::Acquire);
+        loop {
+            if current >= limit {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Self(Arc::clone(counter))),
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 struct Waiting {
@@ -62,6 +94,7 @@ struct Inner {
     mailboxes: Mutex<HashMap<String, Mailbox>>,
     waiting: Mutex<HashMap<String, Waiting>>,
     attempts: Mutex<HashMap<IpAddr, Vec<Instant>>>,
+    desktop_attempts: Mutex<HashMap<IpAddr, Vec<Instant>>>,
     next_generation: Mutex<u64>,
 }
 
@@ -73,6 +106,7 @@ pub fn router(config: Config) -> Router {
         mailboxes: Mutex::new(HashMap::new()),
         waiting: Mutex::new(HashMap::new()),
         attempts: Mutex::new(HashMap::new()),
+        desktop_attempts: Mutex::new(HashMap::new()),
         next_generation: Mutex::new(0),
     });
     Router::new()
@@ -105,10 +139,44 @@ fn valid_mailbox(mailbox: &str) -> bool {
     mailbox.len() == 64 && mailbox.chars().all(|c| c.is_ascii_hexdigit())
 }
 
+fn allow_rate(
+    bucket: &Mutex<HashMap<IpAddr, Vec<Instant>>>,
+    ip: IpAddr,
+    per_minute: usize,
+) -> bool {
+    let mut attempts = lock(bucket);
+    let now = Instant::now();
+    let window = Duration::from_secs(60);
+    if !attempts.contains_key(&ip) && attempts.len() >= MAX_TRACKED_IPS {
+        attempts.retain(|_, list| {
+            list.retain(|at| now.duration_since(*at) < window);
+            !list.is_empty()
+        });
+        if attempts.len() >= MAX_TRACKED_IPS {
+            return false;
+        }
+    }
+    let allowed = {
+        let recent = attempts.entry(ip).or_default();
+        recent.retain(|at| now.duration_since(*at) < window);
+        if recent.len() >= per_minute {
+            false
+        } else {
+            recent.push(now);
+            true
+        }
+    };
+    if attempts.get(&ip).is_some_and(Vec::is_empty) {
+        attempts.remove(&ip);
+    }
+    allowed
+}
+
 /// The computer's long-lived control socket. Phones announce themselves on it.
 async fn desktop(
     State(shared): State<Shared>,
     Path(mailbox): Path<String>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
@@ -117,6 +185,13 @@ async fn desktop(
     }
     if !valid_mailbox(&mailbox) {
         return StatusCode::BAD_REQUEST.into_response();
+    }
+    if !allow_rate(
+        &shared.desktop_attempts,
+        peer.ip(),
+        DESKTOP_CONNECTS_PER_MINUTE.max(shared.config.connects_per_minute.min(30)),
+    ) {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
     }
     ws.max_message_size(MAX_FRAME)
         .on_upgrade(move |socket| control_socket(shared, mailbox, socket))
@@ -129,15 +204,23 @@ async fn control_socket(shared: Shared, mailbox: String, mut socket: WebSocket) 
         *next += 1;
         *next
     };
-    // A new control socket replaces the old one: dropping its sender ends the old task.
-    lock(&shared.mailboxes).insert(
-        mailbox.clone(),
-        Mailbox {
-            control: tx,
-            generation,
-            sessions: 0,
-        },
-    );
+    // A new control socket replaces the old one (dropping its sender ends the old task), while
+    // preserving the active session counter of any pipes that are still running.
+    {
+        let mut mailboxes = lock(&shared.mailboxes);
+        let sessions = mailboxes
+            .get(&mailbox)
+            .map(|existing| Arc::clone(&existing.sessions))
+            .unwrap_or_else(|| Arc::new(AtomicUsize::new(0)));
+        mailboxes.insert(
+            mailbox.clone(),
+            Mailbox {
+                control: tx,
+                generation,
+                sessions,
+            },
+        );
+    }
     let mut ping = tokio::time::interval_at(tokio::time::Instant::now() + PING_EVERY, PING_EVERY);
     loop {
         tokio::select! {
@@ -160,6 +243,7 @@ async fn control_socket(shared: Shared, mailbox: String, mut socket: WebSocket) 
             }
         }
     }
+    let _ = socket.send(Message::Close(None)).await;
     let mut mailboxes = lock(&shared.mailboxes);
     if mailboxes
         .get(&mailbox)
@@ -170,15 +254,7 @@ async fn control_socket(shared: Shared, mailbox: String, mut socket: WebSocket) 
 }
 
 fn allow_connect(shared: &Shared, ip: IpAddr) -> bool {
-    let mut attempts = lock(&shared.attempts);
-    let now = Instant::now();
-    let recent = attempts.entry(ip).or_default();
-    recent.retain(|at| now.duration_since(*at) < Duration::from_secs(60));
-    if recent.len() >= shared.config.connects_per_minute {
-        return false;
-    }
-    recent.push(now);
-    true
+    allow_rate(&shared.attempts, ip, shared.config.connects_per_minute)
 }
 
 /// Whether the computer behind `mailbox` is connected. Plain HTTP, so a phone can ask without
@@ -190,6 +266,9 @@ async fn status(
 ) -> StatusCode {
     if !authorized(&shared.config, &headers) {
         return StatusCode::UNAUTHORIZED;
+    }
+    if !valid_mailbox(&mailbox) {
+        return StatusCode::BAD_REQUEST;
     }
     if lock(&shared.mailboxes).contains_key(&mailbox) {
         StatusCode::OK
@@ -215,26 +294,28 @@ async fn connect(
     if !allow_connect(&shared, peer.ip()) {
         return StatusCode::TOO_MANY_REQUESTS.into_response();
     }
-    let control = {
-        let mut mailboxes = lock(&shared.mailboxes);
-        let Some(entry) = mailboxes.get_mut(&mailbox) else {
+    let (control, guard) = {
+        let mailboxes = lock(&shared.mailboxes);
+        let Some(entry) = mailboxes.get(&mailbox) else {
             // Nothing waits for this mailbox: say so now instead of queueing.
             return StatusCode::CONFLICT.into_response();
         };
-        if entry.sessions >= shared.config.max_sessions_per_mailbox {
+        let Some(guard) =
+            SessionGuard::try_acquire(&entry.sessions, shared.config.max_sessions_per_mailbox)
+        else {
             return StatusCode::TOO_MANY_REQUESTS.into_response();
-        }
-        entry.sessions += 1;
-        entry.control.clone()
+        };
+        (entry.control.clone(), guard)
     };
     ws.max_message_size(MAX_FRAME)
-        .on_upgrade(move |socket| phone_session(shared, mailbox, control, socket))
+        .on_upgrade(move |socket| phone_session(shared, mailbox, control, guard, socket))
 }
 
 async fn phone_session(
     shared: Shared,
     mailbox: String,
     control: mpsc::Sender<String>,
+    _guard: SessionGuard,
     phone: WebSocket,
 ) {
     let id = uuid::Uuid::new_v4().simple().to_string();
@@ -242,7 +323,7 @@ async fn phone_session(
     lock(&shared.waiting).insert(
         id.clone(),
         Waiting {
-            mailbox: mailbox.clone(),
+            mailbox,
             answer: answer_tx,
         },
     );
@@ -262,9 +343,6 @@ async fn phone_session(
     if let Some(desktop) = desktop {
         pipe(phone, desktop, &shared.config).await;
     }
-    if let Some(entry) = lock(&shared.mailboxes).get_mut(&mailbox) {
-        entry.sessions = entry.sessions.saturating_sub(1);
-    }
 }
 
 /// The computer answers a session it was told about on its control socket.
@@ -276,6 +354,9 @@ async fn answer(
 ) -> Response {
     if !authorized(&shared.config, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if !valid_mailbox(&mailbox) {
+        return StatusCode::BAD_REQUEST.into_response();
     }
     ws.max_message_size(MAX_FRAME).on_upgrade(move |socket| async move {
         let waiting = lock(&shared.waiting).remove(&id);
@@ -471,6 +552,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reconnecting_control_socket_preserves_in_flight_session_cap() {
+        let config = Config {
+            max_sessions_per_mailbox: 1,
+            connects_per_minute: 100,
+            ..with_token()
+        };
+        let port = start(config).await;
+        let desktop_path = format!("/m/{MAILBOX}/desktop");
+        let connect_path = format!("/m/{MAILBOX}/connect");
+
+        let mut control_v1 = dial(port, &desktop_path, Some("s3cret")).await.unwrap();
+        let mut phone_a = dial(port, &connect_path, Some("s3cret")).await.unwrap();
+        let Some(Ok(Ws::Text(announce))) = control_v1.next().await else {
+            panic!("announcement");
+        };
+        let id = announce.as_str().split('"').nth(3).unwrap().to_string();
+        let _desktop_pipe = dial(port, &format!("/m/{MAILBOX}/s/{id}"), Some("s3cret"))
+            .await
+            .unwrap();
+
+        // Replace the control socket while `phone_a`'s pipe is still open: cap (1) must stay full.
+        let _control_v2 = dial(port, &desktop_path, Some("s3cret")).await.unwrap();
+        assert_eq!(dial(port, &connect_path, Some("s3cret")).await.err(), Some(429));
+
+        // Closing the active pipe releases the slot on the new control socket.
+        let _ = phone_a.close(None).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(dial(port, &connect_path, Some("s3cret")).await.is_ok());
+    }
+
+    #[tokio::test]
     async fn sessions_per_mailbox_and_connects_per_address_are_capped() {
         let config = Config {
             max_sessions_per_mailbox: 2,
@@ -527,5 +639,15 @@ mod tests {
         })
         .await;
         assert!(ended.is_ok());
+    }
+
+    #[test]
+    fn rate_limiter_drops_empty_ip_entries() {
+        let bucket: Mutex<HashMap<IpAddr, Vec<Instant>>> = Mutex::new(HashMap::new());
+        let old_ip: IpAddr = "198.51.100.1".parse().unwrap();
+        lock(&bucket)
+            .insert(old_ip, vec![Instant::now() - Duration::from_secs(120)]);
+        assert!(!allow_rate(&bucket, old_ip, 0));
+        assert!(!lock(&bucket).contains_key(&old_ip));
     }
 }

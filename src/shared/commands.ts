@@ -15,6 +15,7 @@ export type PhoneView = {
 
 export type HostStatus = {
   ready: boolean;
+  pcId: string;
   pcName: string;
   retentionDays: number;
   qrPngBase64: string;
@@ -56,6 +57,7 @@ export type HistoryText = {
 
 export type HistoryBatch = {
   id: string;
+  phoneId?: string;
   phoneName: string;
   receivedAt: string;
   images: HistoryImage[];
@@ -81,6 +83,8 @@ export type RelayView = {
 };
 
 export type PairResult = {
+  pcId?: string;
+  pcName?: string;
   status: "pending" | "trusted" | "rejected";
   /** Six digits to compare with the computer while waiting. */
   sas?: string | null;
@@ -150,6 +154,32 @@ function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> 
   return tauriInvoke<T>(command, args);
 }
 
+/**
+ * Wraps an async Tauri event registration so callers get an immediate synchronous teardown.
+ * If the caller unmounts before `listen()` resolves, the listener is unregistered as soon as
+ * the promise settles instead of leaking permanently.
+ */
+function subscribe(setup: () => Promise<() => void>): () => void {
+  if (!inTauri()) {
+    return () => undefined;
+  }
+  let disposed = false;
+  let stop: (() => void) | null = null;
+  void setup()
+    .then((unlisten) => {
+      if (disposed) {
+        unlisten();
+      } else {
+        stop = unlisten;
+      }
+    })
+    .catch(() => {});
+  return () => {
+    disposed = true;
+    stop?.();
+  };
+}
+
 async function samplePng(label: string, hue: string): Promise<string> {
   const canvas = document.createElement("canvas");
   canvas.width = 640;
@@ -191,6 +221,7 @@ async function ensurePreview(): Promise<void> {
   preview.history = [
     {
       id: "batch-new",
+      phoneId: "phone-work-1",
       phoneName: "Work iPhone",
       receivedAt: new Date().toISOString(),
       images: [{ id: "image-a" }, { id: "image-b" }],
@@ -198,6 +229,7 @@ async function ensurePreview(): Promise<void> {
     },
     {
       id: "batch-text",
+      phoneId: "phone-work-1",
       phoneName: "Work iPhone",
       receivedAt: new Date(Date.now() - 3_600_000).toISOString(),
       images: [],
@@ -205,6 +237,7 @@ async function ensurePreview(): Promise<void> {
     },
     {
       id: "batch-old",
+      phoneId: "phone-work-1",
       phoneName: "Work iPhone",
       receivedAt: new Date(Date.now() - 86_400_000).toISOString(),
       images: [{ id: "image-c" }],
@@ -337,23 +370,21 @@ export const api = {
     return getCurrentWindow().close();
   },
 
-  async onPreviewOpen(cb: (ids: string[], index: number) => void): Promise<() => void> {
-    if (!inTauri()) {
-      return () => undefined;
-    }
-    const { listen } = await import("@tauri-apps/api/event");
-    return listen<{ ids: string[]; index: number }>("preview-open", (event) => {
-      cb(event.payload.ids, event.payload.index);
+  onPreviewOpen(cb: (ids: string[], index: number) => void): () => void {
+    return subscribe(async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen<{ ids: string[]; index: number }>("preview-open", (event) => {
+        cb(event.payload.ids, event.payload.index);
+      });
     });
   },
 
-  async onDockState(cb: (prefs: WindowPrefs) => void): Promise<() => void> {
-    if (!inTauri()) {
-      return () => undefined;
-    }
-    const { listen } = await import("@tauri-apps/api/event");
-    return listen<WindowPrefs>("dock-state", (event) => {
-      cb(event.payload);
+  onDockState(cb: (prefs: WindowPrefs) => void): () => void {
+    return subscribe(async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen<WindowPrefs>("dock-state", (event) => {
+        cb(event.payload);
+      });
     });
   },
 
@@ -362,6 +393,7 @@ export const api = {
       await ensurePreview();
       return {
         ready: true,
+        pcId: "pc-office-1",
         pcName: preview.settings.pcDisplayName,
         retentionDays: preview.settings.historyRetentionDays,
         qrPngBase64: await samplePng("QR", "#f4f7fb"),
@@ -607,13 +639,12 @@ export const api = {
     return invoke<number>("test_relay");
   },
 
-  async onRelayChanged(cb: () => void): Promise<() => void> {
-    if (!inTauri()) {
-      return () => undefined;
-    }
-    const { listen } = await import("@tauri-apps/api/event");
-    return listen<null>("relay-changed", () => {
-      cb();
+  onRelayChanged(cb: () => void): () => void {
+    return subscribe(async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen<null>("relay-changed", () => {
+        cb();
+      });
     });
   },
 
@@ -674,7 +705,7 @@ export const api = {
         return Promise.reject(new Error(en.rejected));
       }
       preview.paired = true;
-      return Promise.resolve({ status: "trusted" });
+      return Promise.resolve({ pcId: "pc-office-1", pcName: "Office PC", status: "trusted" });
     }
     return invoke<PairResult>("pair_with_qr", { payload });
   },
@@ -683,12 +714,24 @@ export const api = {
   pairNearby(pcId?: string, address?: string): Promise<PairResult> {
     if (!inTauri()) {
       preview.paired = true;
-      return Promise.resolve({ status: "pending", sas: "482910" });
+      return Promise.resolve({
+        pcId: pcId ?? "pc-office-1",
+        pcName: "Office PC",
+        status: "pending",
+        sas: "482910",
+      });
     }
     return invoke<PairResult>("pair_nearby", {
       pcId: pcId ?? null,
       address: address?.trim() || null,
     });
+  },
+
+  cancelPair(pcId: string): Promise<void> {
+    if (!inTauri()) {
+      return Promise.resolve();
+    }
+    return invoke("cancel_pair", { pcId });
   },
 
   discoverNearbyPcs(): Promise<NearbyPc[]> {
@@ -702,7 +745,11 @@ export const api = {
 
   pollPair(pcId: string): Promise<PairResult> {
     if (!inTauri()) {
-      return Promise.resolve({ status: preview.paired ? "trusted" : "pending" });
+      return Promise.resolve({
+        pcId,
+        pcName: "Office PC",
+        status: preview.paired ? "trusted" : "pending",
+      });
     }
     return invoke<PairResult>("poll_pair", { pcId });
   },
@@ -735,46 +782,56 @@ export const api = {
     return invoke("send_text", { pcId, batchId, text });
   },
 
-  async onHistoryFocus(refresh: (batchId?: string) => void): Promise<() => void> {
-    if (!inTauri()) {
-      return () => undefined;
-    }
-    const { listen } = await import("@tauri-apps/api/event");
-    const unlistenFocus = await listen<string>("history-focus", (event) => {
-      refresh(typeof event.payload === "string" && event.payload.length > 0 ? event.payload : undefined);
+  onHistoryFocus(refresh: (batchId?: string) => void): () => void {
+    return subscribe(async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      let active = true;
+      const unlistens: Array<() => void> = [];
+      const register = async (eventName: string, handler: (payload?: string) => void) => {
+        const stop = await listen<string>(eventName, (event) => {
+          handler(
+            typeof event.payload === "string" && event.payload.length > 0
+              ? event.payload
+              : undefined,
+          );
+        });
+        if (!active) {
+          stop();
+        } else {
+          unlistens.push(stop);
+        }
+      };
+      await Promise.all([
+        register("history-focus", (batchId) => refresh(batchId)),
+        register("history-updated", () => refresh()),
+        register("device-pair-event", () => refresh()),
+      ]);
+      return () => {
+        active = false;
+        for (const stop of unlistens) {
+          stop();
+        }
+      };
     });
-    const unlistenUpdated = await listen<string>("history-updated", () => {
-      refresh();
-    });
-    const unlistenPair = await listen<string>("device-pair-event", () => {
-      refresh();
-    });
-    return () => {
-      unlistenFocus();
-      unlistenUpdated();
-      unlistenPair();
-    };
   },
 
-  async onDevicePairEvent(cb: (name: string) => void): Promise<() => void> {
-    if (!inTauri()) {
-      return () => undefined;
-    }
-    const { listen } = await import("@tauri-apps/api/event");
-    return listen<string>("device-pair-event", (event) => {
-      if (typeof event.payload === "string" && event.payload.length > 0) {
-        cb(event.payload);
-      }
+  onDevicePairEvent(cb: (name: string) => void): () => void {
+    return subscribe(async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen<string>("device-pair-event", (event) => {
+        if (typeof event.payload === "string" && event.payload.length > 0) {
+          cb(event.payload);
+        }
+      });
     });
   },
 
-  async onLanChanged(cb: () => void): Promise<() => void> {
-    if (!inTauri()) {
-      return () => undefined;
-    }
-    const { listen } = await import("@tauri-apps/api/event");
-    return listen<null>("lan-changed", () => {
-      cb();
+  onLanChanged(cb: () => void): () => void {
+    return subscribe(async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      return listen<null>("lan-changed", () => {
+        cb();
+      });
     });
   },
 };

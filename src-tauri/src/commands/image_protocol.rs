@@ -10,7 +10,6 @@ use tauri::http::{Response, StatusCode};
 use tauri::Manager;
 
 use crate::domain::ImageId;
-use crate::ports::Store;
 use crate::runtime::SharedHost;
 
 pub const SCHEME: &str = "fsimg";
@@ -35,7 +34,7 @@ pub fn respond(app: &tauri::AppHandle, path: &str) -> Response<Vec<u8>> {
 fn serve(app: &tauri::AppHandle, path: &str) -> Result<(Vec<u8>, &'static str), StatusCode> {
     let (kind, raw_id) = path.split_once('-').ok_or(StatusCode::BAD_REQUEST)?;
     let id = ImageId::parse(raw_id).map_err(|_| StatusCode::BAD_REQUEST)?;
-    let file = image_path(app, &id).ok_or(StatusCode::NOT_FOUND)?;
+    let (file, cache) = image_and_thumbs_path(app, &id).ok_or(StatusCode::NOT_FOUND)?;
     match kind {
         "full" => {
             let bytes = std::fs::read(&file).map_err(|_| StatusCode::NOT_FOUND)?;
@@ -43,13 +42,8 @@ fn serve(app: &tauri::AppHandle, path: &str) -> Result<(Vec<u8>, &'static str), 
             Ok((bytes, mime))
         }
         "thumb" => {
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(target_os = "windows")]
             crate::adapters::warm_drag_thumbnail_async(file.clone());
-            let cache = app
-                .path()
-                .app_cache_dir()
-                .map(|dir| dir.join("thumbs"))
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             thumbnail(&file, &cache, id.as_str())
                 .map(|bytes| (bytes, "image/jpeg"))
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
@@ -58,19 +52,12 @@ fn serve(app: &tauri::AppHandle, path: &str) -> Result<(Vec<u8>, &'static str), 
     }
 }
 
-/// Holds the host lock only long enough to find the file.
-fn image_path(app: &tauri::AppHandle, id: &ImageId) -> Option<PathBuf> {
+/// Holds the host lock only long enough to find the file and thumbnail cache folder.
+fn image_and_thumbs_path(app: &tauri::AppHandle, id: &ImageId) -> Option<(PathBuf, PathBuf)> {
     let state = app.try_state::<SharedHost>()?;
     let host = state.lock().ok()?;
-    let file_name = host
-        .store
-        .list_batches()
-        .ok()?
-        .into_iter()
-        .flat_map(|batch| batch.images.into_iter())
-        .find(|image| &image.id == id)?
-        .file_name;
-    host.store.image_file(&file_name).ok()
+    let file = host.store.image_file_by_id(id)?;
+    Some((file, host.store.thumbs_dir()))
 }
 
 fn mime_of(bytes: &[u8]) -> &'static str {

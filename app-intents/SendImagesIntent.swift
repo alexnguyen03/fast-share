@@ -1,4 +1,5 @@
 import AppIntents
+import ImageIO
 import UIKit
 
 @available(iOS 16.0, *)
@@ -66,9 +67,10 @@ struct SendImagesIntent: AppIntent {
 
         try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
 
+        let stamp = Int(Date().timeIntervalSince1970 * 1000)
         var names: [String] = []
         for (index, image) in images.enumerated() {
-            guard let name = storeOriginalImage(image, index: index, in: incoming) else {
+            guard let name = storeOriginalImage(image, stamp: stamp, index: index, in: incoming) else {
                 continue
             }
             names.append(name)
@@ -87,18 +89,18 @@ struct SendImagesIntent: AppIntent {
         )
     }
 
-    private func storeOriginalImage(_ image: IntentFile, index: Int, in incoming: URL) -> String? {
+    private func storeOriginalImage(_ image: IntentFile, stamp: Int, index: Int, in incoming: URL) -> String? {
         let supported = ["png", "jpg", "jpeg", "gif", "webp"]
+        let maxDirectBytes = 20 * 1024 * 1024
         let sourceExtension = URL(fileURLWithPath: image.filename).pathExtension.lowercased()
-        let canPreserveBytes = supported.contains(sourceExtension)
-        let ext = canPreserveBytes ? sourceExtension : "png"
-        let name = "shared-\(index).\(ext)"
-        let destination = incoming.appendingPathComponent(name)
-        try? FileManager.default.removeItem(at: destination)
+        let rawData = image.data
 
-        if canPreserveBytes {
+        if supported.contains(sourceExtension), !rawData.isEmpty, rawData.count <= maxDirectBytes {
+            let name = "shared-\(stamp)-\(index).\(sourceExtension)"
+            let destination = incoming.appendingPathComponent(name)
+            try? FileManager.default.removeItem(at: destination)
             do {
-                try image.data.write(
+                try rawData.write(
                     to: destination,
                     options: [.atomic, .completeFileProtectionUnlessOpen]
                 )
@@ -108,10 +110,24 @@ struct SendImagesIntent: AppIntent {
             }
         }
 
-        guard let sourceImage = UIImage(data: image.data),
-              let png = sourceImage.pngData() else { return nil }
+        guard let source = CGImageSourceCreateWithData(rawData as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 4096,
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let jpeg = UIImage(cgImage: cgImage).jpegData(compressionQuality: 0.9) else {
+            return nil
+        }
+        let name = "shared-\(stamp)-\(index).jpg"
+        let destination = incoming.appendingPathComponent(name)
+        try? FileManager.default.removeItem(at: destination)
         do {
-            try png.write(
+            try jpeg.write(
                 to: destination,
                 options: [.atomic, .completeFileProtectionUnlessOpen]
             )

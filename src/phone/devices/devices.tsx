@@ -82,10 +82,10 @@ async function finishPair(
     await refresh();
     return false;
   }
-  const known = await api.listKnownPcs();
-  const pc = known[0];
+  const pcId = result.pcId ?? (await api.listKnownPcs())[0]?.pcId;
+  const pcName = result.pcName ?? en.knownComputers;
   if (result.status === "trusted") {
-    const msg = en.pairedWith(pc?.name ?? en.knownComputers);
+    const msg = en.pairedWith(pcName);
     note(msg);
     showToast(msg);
     await refresh();
@@ -99,7 +99,7 @@ async function finishPair(
   }
   note(en.waiting);
   await refresh();
-  if (!pc) {
+  if (!pcId) {
     note(en.pairFailed);
     showToast(en.pairFailed, "destructive");
     await refresh();
@@ -110,6 +110,7 @@ async function finishPair(
     // The computer keeps a request for two minutes.
     for (let attempt = 1; attempt <= 125; attempt += 1) {
       if (shouldStop?.()) {
+        await api.cancelPair(pcId).catch(() => {});
         note(en.pairingCancelled);
         showToast(en.pairingCancelled);
         await refresh();
@@ -117,16 +118,17 @@ async function finishPair(
       }
       await wait(1000);
       if (shouldStop?.()) {
+        await api.cancelPair(pcId).catch(() => {});
         note(en.pairingCancelled);
         showToast(en.pairingCancelled);
         await refresh();
         return false;
       }
       try {
-        const next = await api.pollPair(pc.pcId);
+        const next = await api.pollPair(pcId);
         onCode?.(next.sas ?? null);
         if (next.status === "trusted") {
-          const msg = en.pairedWith(pc.name);
+          const msg = en.pairedWith(next.pcName ?? pcName);
           note(msg);
           showToast(msg);
           await refresh();
@@ -193,6 +195,12 @@ export function PhoneDevicesScreen({
   const beginPairing = React.useCallback(() => {
     stopPairingRef.current = false;
     setPairing(false);
+  }, []);
+
+  React.useEffect(() => {
+    return () => {
+      stopPairingRef.current = true;
+    };
   }, []);
 
   // Read again when the app comes back, e.g. after the user answered the location prompt.

@@ -21,12 +21,17 @@ cp "$source_dir/ShareExt.entitlements" "$dest/ShareExt.entitlements"
 cp "$source_dir/App.entitlements" "$apple_dir/App.entitlements"
 
 python3 - "$project" <<'PY'
-import pathlib, sys
+import pathlib, re, sys
 path = pathlib.Path(sys.argv[1])
 text = path.read_text()
 if "com.alexnguyen03.fastshare.share" in text:
     print("Share extension target is already attached.")
     raise SystemExit(0)
+
+root_match = re.search(r"rootObject\s*=\s*([0-9A-Fa-f]{24})\b", text)
+if not root_match:
+    raise SystemExit("Could not find rootObject in project.pbxproj.")
+project_id = root_match.group(1)
 
 ids = {
     "build": "F5E0A1B2C3D4E5F607182001",
@@ -43,6 +48,8 @@ ids = {
     "list": "F5E0A1B2C3D4E5F60718200C",
     "embed": "F5E0A1B2C3D4E5F60718200D",
     "embed_file": "F5E0A1B2C3D4E5F60718200E",
+    "proxy": "F5E0A1B2C3D4E5F60718200F",
+    "dep": "F5E0A1B2C3D4E5F607182010",
 }
 # Xcode ids are 24 hex chars. The labels above are 24 chars.
 for key, value in ids.items():
@@ -53,6 +60,15 @@ blocks = {
     "PBXBuildFile": f"""
 		{ids['build']} /* ShareViewController.swift in Sources */ = {{isa = PBXBuildFile; fileRef = {ids['swift']}; }};
 		{ids['embed_file']} /* ShareExtension.appex in Embed Foundation Extensions */ = {{isa = PBXBuildFile; fileRef = {ids['product']}; settings = {{ATTRIBUTES = (RemoveHeadersOnCopy, ); }}; }};
+""",
+    "PBXContainerItemProxy": f"""
+		{ids['proxy']} /* PBXContainerItemProxy */ = {{
+			isa = PBXContainerItemProxy;
+			containerPortal = {project_id} /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = {ids['target']};
+			remoteInfo = ShareExtension;
+		}};
 """,
     "PBXFileReference": f"""
 		{ids['swift']} /* ShareViewController.swift */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; }};
@@ -120,6 +136,13 @@ blocks = {
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
+		}};
+""",
+    "PBXTargetDependency": f"""
+		{ids['dep']} /* PBXTargetDependency */ = {{
+			isa = PBXTargetDependency;
+			target = {ids['target']} /* ShareExtension */;
+			targetProxy = {ids['proxy']} /* PBXContainerItemProxy */;
 		}};
 """,
     "XCBuildConfiguration": f"""
@@ -224,8 +247,17 @@ if app_type < 0 or app_target < 0 or phases < 0 or phases > app_type:
     raise SystemExit("Could not find the app target build phases.")
 updated = updated[: phases + len("buildPhases = (")] + f"\n\t\t\t\t{ids['embed']} /* Embed Foundation Extensions */," + updated[phases + len("buildPhases = ("):]
 
+# Re-locate app_type after inserting into buildPhases, then wire PBXTargetDependency so parallel
+# xcodebuild always compiles ShareExtension.appex before Embed Foundation Extensions runs.
+app_type = updated.find('productType = "com.apple.product-type.application"')
+app_target = updated.rfind("isa = PBXNativeTarget;", 0, app_type)
+deps = updated.find("dependencies = (", app_target)
+if deps < 0 or deps > app_type:
+    raise SystemExit("Could not find the app target dependencies.")
+updated = updated[: deps + len("dependencies = (")] + f"\n\t\t\t\t{ids['dep']} /* PBXTargetDependency */," + updated[deps + len("dependencies = ("):]
+
 path.write_text(updated)
-print("Attached the ShareExtension target.")
+print("Attached the ShareExtension target and wired its target dependency.")
 PY
 
 python3 "$root/scripts/ios_ci.py" entitlements "$project"

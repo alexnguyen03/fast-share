@@ -17,6 +17,9 @@ static QUIT: AtomicBool = AtomicBool::new(false);
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 static MOVE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+static MOVE_WORKER: AtomicBool = AtomicBool::new(false);
+
 pub(crate) fn request_quit(app: &tauri::AppHandle) {
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
@@ -35,8 +38,8 @@ pub fn run() {
             |ctx, request, responder| {
                 let app = ctx.app_handle().clone();
                 let path = request.uri().path().to_string();
-                // file reads and thumbnail decoding stay off the main thread
-                std::thread::spawn(move || {
+                // file reads and thumbnail decoding stay off the main thread on the bounded pool
+                tauri::async_runtime::spawn_blocking(move || {
                     responder.respond(commands::image_protocol::respond(&app, &path));
                 });
             },
@@ -71,6 +74,12 @@ pub fn run() {
             )?;
             #[cfg(not(any(target_os = "ios", target_os = "android")))]
             {
+                if let (Some(window), Some(shared)) = (
+                    app.get_webview_window("main"),
+                    app.try_state::<runtime::SharedHost>(),
+                ) {
+                    commands::apply_initial_window_prefs(&window, &shared);
+                }
                 use tauri_plugin_global_shortcut::{
                     Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
                 };
@@ -155,19 +164,23 @@ pub fn run() {
             tauri::WindowEvent::Moved(_) => {
                 #[cfg(not(any(target_os = "ios", target_os = "android")))]
                 {
-                    let seq = MOVE_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+                    if window.label() != "main" {
+                        return;
+                    }
+                    MOVE_SEQ.fetch_add(1, Ordering::SeqCst);
+                    if MOVE_WORKER.swap(true, Ordering::SeqCst) {
+                        return;
+                    }
                     let app = window.app_handle().clone();
-                    std::thread::spawn(move || {
+                    std::thread::spawn(move || loop {
+                        let seq = MOVE_SEQ.load(Ordering::SeqCst);
                         std::thread::sleep(std::time::Duration::from_millis(120));
                         while adapters::is_mouse_button_down() {
-                            if MOVE_SEQ.load(Ordering::SeqCst) != seq {
-                                return;
-                            }
                             std::thread::sleep(std::time::Duration::from_millis(40));
                         }
                         std::thread::sleep(std::time::Duration::from_millis(60));
                         if MOVE_SEQ.load(Ordering::SeqCst) != seq {
-                            return;
+                            continue;
                         }
                         if let (Some(win), Some(shared)) = (
                             app.get_webview_window("main"),
@@ -175,6 +188,13 @@ pub fn run() {
                         ) {
                             commands::handle_window_moved(&win, &shared);
                         }
+                        MOVE_WORKER.store(false, Ordering::SeqCst);
+                        if MOVE_SEQ.load(Ordering::SeqCst) != seq
+                            && !MOVE_WORKER.swap(true, Ordering::SeqCst)
+                        {
+                            continue;
+                        }
+                        break;
                     });
                 }
             }
@@ -187,6 +207,10 @@ pub fn run() {
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn show_main(app: &tauri::AppHandle) {
+    if let Some(batch_id) = adapters::take_last_notified_batch() {
+        adapters::focus_batch(app, &batch_id);
+        return;
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();

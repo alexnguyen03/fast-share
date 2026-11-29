@@ -105,7 +105,17 @@ echo "Installed $DIR/fast-share-relay"
 if [ "$SERVICE" = 1 ]; then
   [ "$(id -u)" = 0 ] || die "--service needs root (try sudo)"
   command -v systemctl >/dev/null 2>&1 || die "--service needs systemd"
+  case "$PORT" in
+    ''|*[!0-9]*) die "invalid --port: $PORT" ;;
+  esac
+  [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || die "invalid --port: $PORT"
   host="${PUBLIC_HOST:-YOUR-HOST}"
+  case "$host" in
+    *[[:space:]\"\'\`\$\\]*) die "invalid --public-host: $host" ;;
+  esac
+  case "$DIR" in
+    *[[:space:]\"\'\`\$\\]*) die "invalid --dir for systemd unit: $DIR" ;;
+  esac
   cat > /etc/systemd/system/fast-share-relay.service <<EOF
 [Unit]
 Description=Fast Share relay
@@ -113,7 +123,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=$DIR/fast-share-relay --listen 0.0.0.0:$PORT --public-host $host --data-dir /var/lib/fast-share-relay
+ExecStart="$DIR/fast-share-relay" --listen "0.0.0.0:$PORT" --public-host "$host" --data-dir /var/lib/fast-share-relay
 DynamicUser=yes
 StateDirectory=fast-share-relay
 Restart=on-failure

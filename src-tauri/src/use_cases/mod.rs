@@ -12,7 +12,9 @@ pub use accept_device::{
 pub use copy_image::copy_image;
 #[cfg(test)]
 pub use ingest_batch::ingest_batch;
-pub use ingest_batch::{authorize_batch, commit_validated_batch, decode_batch_images};
+pub use ingest_batch::{
+    authorize_batch, decode_batch_images, finish_committed_batch, CommittedBatch,
+};
 pub use ingest_text::ingest_text;
 pub use purge_history::{
     delete_all, delete_image, delete_text, purge_expired, set_text_sensitive, toggle_pin,
@@ -428,6 +430,56 @@ mod tests {
         .unwrap();
         assert_eq!(clipboard.count(), 0);
         assert_eq!(store.list_batches().unwrap().len(), 1);
+        assert_eq!(
+            notifier.bodies(),
+            vec!["1 image from Work iPhone.".to_string()]
+        );
+    }
+
+    struct FailingClipboard;
+
+    impl crate::ports::Clipboard for FailingClipboard {
+        fn write_png(&self, _png: &[u8]) -> Result<(), HostError> {
+            Err(HostError::Storage("clipboard locked".into()))
+        }
+
+        fn write_text(&self, _text: &str) -> Result<(), HostError> {
+            Err(HostError::Storage("clipboard locked".into()))
+        }
+    }
+
+    #[test]
+    fn clipboard_failure_still_stores_image_and_notifies_without_losing_batch() {
+        let mut store = MemoryStore::new();
+        let device_id = trust_phone(&mut store);
+        let notifier = RecordingNotifier::new();
+        ingest_batch(
+            &mut store,
+            &FailingClipboard,
+            &notifier,
+            &device_id,
+            crate::domain::BatchId::generate(),
+            &[tiny_png()],
+            now(),
+        )
+        .unwrap();
+        assert_eq!(store.list_batches().unwrap().len(), 1);
+        assert_eq!(store.files.len(), 1);
+        assert_eq!(
+            notifier.bodies(),
+            vec!["1 image from Work iPhone.".to_string()]
+        );
+    }
+
+    #[test]
+    fn twenty_four_megapixel_photo_decodes_within_host_limits() {
+        let img = image::RgbImage::from_pixel(5712, 4284, image::Rgb([40, 90, 160]));
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 75)
+            .encode_image(&img)
+            .unwrap();
+        let valid = crate::domain::validate_image(&jpeg).unwrap();
+        assert_eq!((valid.width, valid.height), (5712, 4284));
     }
 
     #[test]
@@ -645,5 +697,32 @@ mod tests {
         let old = r#"[{"id":"batch-12345678","phoneId":"phone-12345678","phoneName":"P","receivedAt":"2026-10-06T12:00:00Z","images":[]}]"#;
         let batches: Vec<crate::ports::HistoryBatch> = serde_json::from_str(old).unwrap();
         assert!(batches[0].texts.is_empty());
+    }
+
+    #[test]
+    fn opaque_png_encodes_as_rgb_and_multi_image_drops_rgba_early() {
+        let opaque = tiny_png();
+        let validated_opaque = crate::domain::validate_image(&opaque).unwrap();
+        let decoder = image::codecs::png::PngDecoder::new(Cursor::new(&validated_opaque.png)).unwrap();
+        assert_eq!(image::ImageDecoder::color_type(&decoder), image::ColorType::Rgb8);
+
+        let translucent_img = image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 128]));
+        let mut translucent_bytes = Vec::new();
+        translucent_img
+            .write_to(&mut Cursor::new(&mut translucent_bytes), image::ImageFormat::Png)
+            .unwrap();
+        let validated_translucent = crate::domain::validate_image(&translucent_bytes).unwrap();
+        let alpha_decoder =
+            image::codecs::png::PngDecoder::new(Cursor::new(&validated_translucent.png)).unwrap();
+        assert_eq!(
+            image::ImageDecoder::color_type(&alpha_decoder),
+            image::ColorType::Rgba8
+        );
+
+        let single = decode_batch_images(std::slice::from_ref(&opaque)).unwrap();
+        assert!(single[0].rgba.is_some());
+
+        let multi = decode_batch_images(&[opaque.clone(), opaque]).unwrap();
+        assert!(multi.iter().all(|img| img.rgba.is_none()));
     }
 }

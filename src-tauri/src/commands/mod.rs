@@ -13,7 +13,7 @@ use crate::domain::{
     TextId, MAX_IMAGE_BYTES,
 };
 use crate::ports::{Clipboard, Store};
-use crate::runtime::{qr_png, DockEdge, SharedHost, WindowPrefs};
+use crate::runtime::{DockEdge, SharedHost, WindowPrefs};
 use crate::use_cases::{
     accept_device, copy_image, delete_all, delete_image, delete_text, forget_device, reject_device,
     toggle_pin, update_settings,
@@ -40,6 +40,7 @@ pub(crate) struct PhoneView {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HostStatus {
     ready: bool,
+    pc_id: String,
     pc_name: String,
     retention_days: u32,
     qr_png_base64: String,
@@ -97,6 +98,7 @@ pub(crate) struct TextView {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BatchView {
     id: String,
+    phone_id: String,
     phone_name: String,
     received_at: String,
     images: Vec<ImageView>,
@@ -116,6 +118,8 @@ pub(crate) struct DestinationView {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PairView {
+    pc_id: String,
+    pc_name: String,
     status: String,
     /// Six digits to compare with the computer's screen while waiting.
     sas: Option<String>,
@@ -293,6 +297,7 @@ pub(crate) fn set_window_prefs(
         if let Some(top) = always_on_top {
             host.window_prefs.always_on_top = top;
         }
+        host.save_window_prefs();
         host.window_prefs.clone()
     };
     let effective_top = prefs.always_on_top || prefs.dock_edge.is_some();
@@ -340,9 +345,30 @@ pub(crate) fn hide_to_edge(
     prefs.dock_y = pos.y;
     set_window_always_on_top(&window, true);
     apply_dock_geometry(&window, edge, false, pos.x, pos.y);
-    state.lock().map_err(text_err)?.window_prefs = prefs.clone();
+    if let Ok(mut host) = state.lock() {
+        host.window_prefs = prefs.clone();
+        host.save_window_prefs();
+    }
     let _ = window.emit("dock-state", &prefs);
     Ok(prefs)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn apply_initial_window_prefs(window: &tauri::WebviewWindow, state: &SharedHost) {
+    let Ok(prefs) = state.lock().map(|host| host.window_prefs.clone()) else {
+        return;
+    };
+    let effective_top = prefs.always_on_top || prefs.dock_edge.is_some();
+    set_window_always_on_top(window, effective_top);
+    if let Some(edge) = prefs.dock_edge {
+        apply_dock_geometry(
+            window,
+            edge,
+            prefs.dock_expanded,
+            prefs.dock_x,
+            prefs.dock_y,
+        );
+    }
 }
 
 /// The global shortcut: bring Fast Share up, or put it away when it is already in front.
@@ -454,6 +480,7 @@ fn set_dock_expanded(
     {
         let mut host = state.lock().map_err(text_err)?;
         host.window_prefs = prefs.clone();
+        host.save_window_prefs();
     }
     let _ = window.emit("dock-state", &prefs);
     Ok(prefs)
@@ -497,6 +524,7 @@ pub(crate) fn slide_docked(
     {
         let mut host = state.lock().map_err(text_err)?;
         host.window_prefs = prefs.clone();
+        host.save_window_prefs();
     }
     Ok(prefs)
 }
@@ -555,6 +583,7 @@ pub(crate) fn undock_and_drag(
     {
         let mut host = state.lock().map_err(text_err)?;
         host.window_prefs = prefs.clone();
+        host.save_window_prefs();
     }
     let _ = window.emit("dock-state", &prefs);
     begin_window_dragging(&window);
@@ -618,6 +647,7 @@ pub(crate) fn handle_window_moved(window: &tauri::WebviewWindow, shared: &Shared
             let _ = window.set_size(tauri::LogicalSize::new(EXPANDED_W, EXPANDED_H));
             if let Ok(mut host) = shared.lock() {
                 host.window_prefs = prefs.clone();
+                host.save_window_prefs();
             }
             let _ = window.emit("dock-state", &prefs);
         } else {
@@ -634,6 +664,7 @@ pub(crate) fn handle_window_moved(window: &tauri::WebviewWindow, shared: &Shared
             );
             if let Ok(mut host) = shared.lock() {
                 host.window_prefs = prefs;
+                host.save_window_prefs();
             }
             return;
         }
@@ -658,6 +689,7 @@ pub(crate) fn handle_window_moved(window: &tauri::WebviewWindow, shared: &Shared
         apply_dock_geometry(window, edge, false, pos.x, pos.y);
         if let Ok(mut host) = shared.lock() {
             host.window_prefs = prefs.clone();
+            host.save_window_prefs();
         }
         let _ = window.emit("dock-state", &prefs);
     }
@@ -717,7 +749,7 @@ pub(crate) async fn host_status(state: tauri::State<'_, SharedHost>) -> Result<H
     let phones = host.store.list_phones().map_err(text_err)?;
     let payload = host.qr_payload().map_err(text_err)?;
     let lan_address = format!("{}:{}", payload.host, payload.port);
-    let png = qr_png(&payload).map_err(text_err)?;
+    let qr_png_base64 = host.qr_png_base64(&payload).map_err(text_err)?;
     let pending = phones
         .iter()
         .filter(|phone| phone.trust == DeviceTrust::PendingAcceptance)
@@ -729,9 +761,10 @@ pub(crate) async fn host_status(state: tauri::State<'_, SharedHost>) -> Result<H
         .count();
     Ok(HostStatus {
         ready: true,
+        pc_id: host.pc_id.as_str().to_string(),
         pc_name: settings.pc_display_name,
         retention_days: settings.history_retention_days,
-        qr_png_base64: base64::engine::general_purpose::STANDARD.encode(png),
+        qr_png_base64,
         lan_address,
         firewall_warning: crate::adapters::firewall_warning(),
         pending,
@@ -819,7 +852,7 @@ pub(crate) fn forget_phone(
 pub(crate) async fn list_history(state: tauri::State<'_, SharedHost>) -> Result<Vec<BatchView>, String> {
     let host = state.lock().map_err(text_err)?;
     let mut batches = host.store.list_batches().map_err(text_err)?;
-    batches.sort_by(|left, right| right.received_at.cmp(&left.received_at));
+    batches.sort_by_key(|batch| std::cmp::Reverse(batch.received_at));
     let mut views = Vec::new();
     for batch in batches {
         let images = batch
@@ -848,6 +881,7 @@ pub(crate) async fn list_history(state: tauri::State<'_, SharedHost>) -> Result<
             .collect();
         views.push(BatchView {
             id: batch.id.as_str().to_string(),
+            phone_id: batch.phone_id.as_str().to_string(),
             phone_name: batch.phone_name,
             received_at: batch.received_at.to_rfc3339(),
             images,
@@ -926,18 +960,14 @@ pub(crate) fn get_history_image(
 ) -> Result<String, String> {
     let host = state.lock().map_err(text_err)?;
     let id = ImageId::parse(image_id).map_err(text_err)?;
-    let batches = host.store.list_batches().map_err(text_err)?;
-    let file_name = batches
-        .iter()
-        .flat_map(|batch| batch.images.iter())
-        .find(|image| image.id == id)
-        .map(|image| image.file_name.clone())
+    let path = host
+        .store
+        .image_file_by_id(&id)
         .ok_or_else(|| HostError::NotFound.to_string())?;
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    if let Ok(path) = host.store.image_file(&file_name) {
-        crate::adapters::warm_drag_thumbnail_async(path);
-    }
-    let png = host.store.read_image(&file_name).map_err(text_err)?;
+    #[cfg(target_os = "windows")]
+    crate::adapters::warm_drag_thumbnail_async(path.clone());
+    let png = std::fs::read(&path)
+        .map_err(|error| HostError::Storage(error.to_string()).to_string())?;
     Ok(base64::engine::general_purpose::STANDARD.encode(png))
 }
 
@@ -982,11 +1012,8 @@ pub(crate) fn copy_history_image_path(
 ) -> Result<String, String> {
     let path = history_image_path(&state, &image_id)?;
     let path_str = path.to_string_lossy().to_string();
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    {
-        if let Ok(mut clipboard) = arboard::Clipboard::new() {
-            let _ = clipboard.set_text(path_str.clone());
-        }
+    if let Ok(host) = state.lock() {
+        let _ = host.clipboard.write_text(&path_str);
     }
     Ok(path_str)
 }
@@ -1025,14 +1052,9 @@ fn history_image_path(
 ) -> Result<std::path::PathBuf, String> {
     let host = state.lock().map_err(text_err)?;
     let id = ImageId::parse(image_id).map_err(text_err)?;
-    let batches = host.store.list_batches().map_err(text_err)?;
-    let file_name = batches
-        .iter()
-        .flat_map(|batch| batch.images.iter())
-        .find(|image| image.id == id)
-        .map(|image| image.file_name.clone())
-        .ok_or_else(|| HostError::NotFound.to_string())?;
-    host.store.image_file(&file_name).map_err(text_err)
+    host.store
+        .image_file_by_id(&id)
+        .ok_or_else(|| HostError::NotFound.to_string())
 }
 
 #[tauri::command]
@@ -1064,9 +1086,33 @@ pub(crate) fn update_host_settings(
     state: tauri::State<'_, SharedHost>,
     patch: String,
 ) -> Result<crate::domain::Settings, String> {
-    let mut host = state.lock().map_err(text_err)?;
-    let updated = update_settings(&mut host.store, &patch, chrono::Utc::now()).map_err(text_err)?;
+    let (updated, re_advertise) = {
+        let mut host = state.lock().map_err(text_err)?;
+        let prev_name = host.store.load_settings().ok().map(|s| s.pc_display_name);
+        let updated =
+            update_settings(&mut host.store, &patch, chrono::Utc::now()).map_err(text_err)?;
+        let re_advertise = if !cfg!(any(target_os = "android", target_os = "ios"))
+            && prev_name.as_deref() != Some(updated.pc_display_name.as_str())
+            && !host.bind_ip.is_loopback()
+            && host.port != 0
+        {
+            Some((
+                host.bind_ip,
+                host.pc_id.as_str().to_string(),
+                updated.pc_display_name.clone(),
+                host.port,
+                host.cert.fingerprint.clone(),
+                host.keys.public_b64(),
+            ))
+        } else {
+            None
+        };
+        (updated, re_advertise)
+    };
     crate::adapters::set_os_auto_start(updated.auto_start_with_os);
+    if let Some((ip, pc_id, name, port, fp, pk)) = re_advertise {
+        let _ = crate::adapters::advertise(ip, &pc_id, &name, port, &fp, &pk);
+    }
     Ok(updated)
 }
 
@@ -1105,6 +1151,7 @@ pub(crate) fn list_known_pcs(
     Ok(host
         .known_pcs
         .iter()
+        .filter(|pc| pc.public_key.is_some())
         .map(|pc| DestinationView {
             pc_id: pc.pc_id.as_str().to_string(),
             name: pc.name.clone(),
@@ -1117,7 +1164,22 @@ pub(crate) fn list_known_pcs(
 pub(crate) fn forget_pc(state: tauri::State<'_, SharedHost>, pc_id: String) -> Result<(), String> {
     let mut host = state.lock().map_err(text_err)?;
     let id = PcId::parse(pc_id).map_err(text_err)?;
+    if let Some(task) = host.pair_tasks.remove(&id) {
+        task.abort();
+    }
     host.known_pcs.retain(|pc| pc.pc_id != id);
+    host.save_phone_book().map_err(text_err)
+}
+
+#[tauri::command]
+pub(crate) fn cancel_pair(state: tauri::State<'_, SharedHost>, pc_id: String) -> Result<(), String> {
+    let mut host = state.lock().map_err(text_err)?;
+    let id = PcId::parse(pc_id).map_err(text_err)?;
+    if let Some(task) = host.pair_tasks.remove(&id) {
+        task.abort();
+    }
+    host.known_pcs
+        .retain(|pc| !(pc.pc_id == id && pc.public_key.is_none()));
     host.save_phone_book().map_err(text_err)
 }
 
@@ -1185,8 +1247,12 @@ fn start_pairing(
     token: Option<String>,
 ) -> Result<PairView, String> {
     let pc_id = PcId::parse(&dest.pc_id).map_err(text_err)?;
+    let pc_name = dest.name.clone();
     let (keys, name) = {
         let mut host = shared.lock().map_err(text_err)?;
+        if let Some(previous) = host.pair_tasks.remove(&pc_id) {
+            previous.abort();
+        }
         host.known_pcs.retain(|pc| pc.pc_id != pc_id);
         host.known_pcs.insert(
             0,
@@ -1206,13 +1272,18 @@ fn start_pairing(
         host.save_phone_book().map_err(text_err)?;
         (host.keys.clone(), host.phone.name.clone())
     };
-    tauri::async_runtime::spawn(async move {
+    let task_shared = shared.clone();
+    let task_pc_id = pc_id.clone();
+    let handle = tauri::async_runtime::spawn(async move {
         let on_code = {
-            let (shared, pc_id) = (shared.clone(), pc_id.clone());
+            let (shared, pc_id) = (task_shared.clone(), task_pc_id.clone());
             move |code: String| update_known_pc(&shared, &pc_id, |pc| pc.sas = Some(code))
         };
         let outcome = phone_client::pair(&dest, &keys, &name, token, on_code).await;
-        update_known_pc(&shared, &pc_id, |pc| {
+        if let Ok(mut host) = task_shared.lock() {
+            host.pair_tasks.remove(&task_pc_id);
+        }
+        update_known_pc(&task_shared, &task_pc_id, |pc| {
             pc.pending = false;
             pc.sas = None;
             match &outcome {
@@ -1228,7 +1299,12 @@ fn start_pairing(
             }
         });
     });
+    if let Ok(mut host) = shared.lock() {
+        host.pair_tasks.insert(pc_id.clone(), handle);
+    }
     Ok(PairView {
+        pc_id: pc_id.as_str().to_string(),
+        pc_name,
         status: "pending".to_string(),
         sas: None,
     })
@@ -1259,14 +1335,20 @@ pub(crate) fn poll_pair(
         .iter()
         .find(|pc| pc.pc_id == id)
         .ok_or_else(|| HostError::NotFound.to_string())?;
+    let pc_id_str = id.as_str().to_string();
+    let pc_name = pc.name.clone();
     if pc.public_key.is_some() {
         return Ok(PairView {
+            pc_id: pc_id_str,
+            pc_name,
             status: "trusted".to_string(),
             sas: None,
         });
     }
     if pc.pending {
         return Ok(PairView {
+            pc_id: pc_id_str,
+            pc_name,
             status: "pending".to_string(),
             sas: pc.sas.clone(),
         });
@@ -1278,6 +1360,8 @@ pub(crate) fn poll_pair(
     match failure {
         Some(message) => Err(message),
         None => Ok(PairView {
+            pc_id: pc_id_str,
+            pc_name,
             status: "rejected".to_string(),
             sas: None,
         }),
@@ -1342,30 +1426,73 @@ fn known_destination(pc: &crate::runtime::KnownPc) -> Option<QrPayload> {
 pub(crate) async fn discover_destinations(
     state: tauri::State<'_, SharedHost>,
 ) -> Result<Vec<DestinationView>, String> {
+    let initial_pcs: Vec<(crate::runtime::KnownPc, QrPayload)> = {
+        let host = state.lock().map_err(text_err)?;
+        host.known_pcs
+            .iter()
+            .filter_map(|pc| known_destination(pc).map(|qr| (pc.clone(), qr)))
+            .collect()
+    };
+    if initial_pcs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let initial_online = futures_util::future::join_all(
+        initial_pcs.iter().map(|(_, qr)| phone_client::ready(qr)),
+    )
+    .await;
+    if initial_online.iter().all(|online| *online) {
+        return Ok(initial_pcs
+            .into_iter()
+            .zip(initial_online)
+            .map(|((pc, _), online)| DestinationView {
+                pc_id: pc.pc_id.as_str().to_string(),
+                name: pc.name,
+                online,
+            })
+            .collect());
+    }
     let discovered =
-        tokio::task::spawn_blocking(|| crate::adapters::browse_hosts(Duration::from_millis(700)))
+        tokio::task::spawn_blocking(|| crate::adapters::browse_hosts(Duration::from_millis(650)))
             .await
             .unwrap_or_default();
-    let pcs = {
+    let updated_pcs = {
         let mut host = state.lock().map_err(text_err)?;
         if host.apply_discovered_hosts(&discovered) {
             let _ = host.save_phone_book();
         }
         host.known_pcs.clone()
     };
-    let mut views = Vec::new();
-    for pc in pcs {
-        let Some(qr) = known_destination(&pc) else {
-            continue;
-        };
-        let online = phone_client::ready(&qr).await;
-        views.push(DestinationView {
-            pc_id: pc.pc_id.as_str().to_string(),
-            name: pc.name,
-            online,
-        });
-    }
-    Ok(views)
+    let reprobe_futures =
+        initial_pcs
+            .into_iter()
+            .zip(initial_online)
+            .map(|((old_pc, _), was_online)| {
+                let refreshed = updated_pcs
+                    .iter()
+                    .find(|pc| pc.pc_id == old_pc.pc_id)
+                    .cloned()
+                    .unwrap_or(old_pc.clone());
+                let endpoint_changed =
+                    refreshed.host != old_pc.host || refreshed.port != old_pc.port;
+                async move {
+                    let online = if was_online {
+                        true
+                    } else if endpoint_changed {
+                        match known_destination(&refreshed) {
+                            Some(qr) => phone_client::ready(&qr).await,
+                            None => false,
+                        }
+                    } else {
+                        false
+                    };
+                    DestinationView {
+                        pc_id: refreshed.pc_id.as_str().to_string(),
+                        name: refreshed.name,
+                        online,
+                    }
+                }
+            });
+    Ok(futures_util::future::join_all(reprobe_futures).await)
 }
 
 #[tauri::command]
@@ -1538,6 +1665,7 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         set_phone_name,
         list_known_pcs,
         forget_pc,
+        cancel_pair,
         pair_with_qr,
         pair_nearby,
         discover_nearby_pcs,

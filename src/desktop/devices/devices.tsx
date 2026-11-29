@@ -47,8 +47,10 @@ function DeviceAvatar({ name }: { name: string }): React.JSX.Element {
   return <Smartphone className="h-5 w-5 text-primary" />;
 }
 
-function latestTimeForDevice(name: string, batches: HistoryBatch[]): string {
-  const match = batches.find((b) => b.phoneName === name);
+function latestTimeForDevice(phone: PhoneView, batches: HistoryBatch[]): string {
+  const match = batches.find((b) =>
+    b.phoneId ? b.phoneId === phone.id : b.phoneName === phone.name,
+  );
   return match ? relativeTime(match.receivedAt) : en.noImagesYet;
 }
 
@@ -114,40 +116,25 @@ function DesktopDevicesScreen({
   }, []);
 
   React.useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    let unlistenLan: (() => void) | null = null;
-    let unlistenRelay: (() => void) | null = null;
-    void api
-      .onDevicePairEvent(() => {
-        void refresh();
-      })
-      .then((stop) => {
-        unlisten = stop;
-      });
-    void api
-      .onLanChanged(() => {
-        void refresh();
-      })
-      .then((stop) => {
-        unlistenLan = stop;
-      });
-    void api
-      .onRelayChanged(() => {
-        void refresh();
-      })
-      .then((stop) => {
-        unlistenRelay = stop;
-      });
+    const stopPair = api.onDevicePairEvent(() => {
+      void refresh();
+    });
+    const stopLan = api.onLanChanged(() => {
+      void refresh();
+    });
+    const stopRelay = api.onRelayChanged(() => {
+      void refresh();
+    });
     return () => {
-      unlisten?.();
-      unlistenLan?.();
-      unlistenRelay?.();
+      stopPair();
+      stopLan();
+      stopRelay();
     };
   }, [refresh]);
 
   const trustedPhones = phones.filter((p) => p.trust === "trusted");
   const pendingPhones = phones.filter((p) => p.trust === "pending");
-  const lanOthers = nearby.filter((item) => item.name !== status.pcName);
+  const lanOthers = nearby.filter((item) => item.pcId !== status.pcId);
 
   return (
     <DesktopFrame active="devices">
@@ -220,7 +207,7 @@ function DesktopDevicesScreen({
                   {phone.name}
                 </span>
                 <span className="shrink-0 text-sm text-muted-foreground">
-                  {latestTimeForDevice(phone.name, batches)}
+                  {latestTimeForDevice(phone, batches)}
                 </span>
                 <AlertDialog>
                   <AlertDialogTrigger asChild>

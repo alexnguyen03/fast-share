@@ -28,10 +28,14 @@ impl RelayInfo {
             .or_else(|| self.url.strip_prefix("ws://"))
             .ok_or(HostError::InvalidRelay)?;
         let (host, port) = rest.rsplit_once(':').ok_or(HostError::InvalidRelay)?;
-        let host_ok = !host.is_empty()
-            && host
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+        let host_ok = if let Some(v6) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            v6.parse::<std::net::Ipv6Addr>().is_ok()
+        } else {
+            !host.is_empty()
+                && host
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        };
         if !host_ok || port.parse::<u16>().map_or(true, |p| p == 0) {
             return Err(HostError::InvalidRelay);
         }
@@ -118,6 +122,10 @@ mod tests {
         let plain = RelayInfo::parse("fastshare-relay://relay.example.com:443?token=t&plain=1").unwrap();
         assert_eq!(plain.url, "ws://relay.example.com:443");
         assert_eq!(RelayInfo::parse(&plain.to_relay_string()).unwrap(), plain);
+
+        let ipv6 = RelayInfo::parse("fastshare-relay://[2001:db8::1]:8443?token=t").unwrap();
+        assert_eq!(ipv6.url, "wss://[2001:db8::1]:8443");
+        assert_eq!(RelayInfo::parse(&ipv6.to_relay_string()).unwrap(), ipv6);
     }
 
     #[test]

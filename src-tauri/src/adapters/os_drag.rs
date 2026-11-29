@@ -42,9 +42,19 @@ pub fn warm_drag_thumbnail_async(path: PathBuf) {
             return;
         }
     }
-    std::thread::spawn(move || {
+    tauri::async_runtime::spawn_blocking(move || {
+        static DRAG_WORK: Mutex<()> = Mutex::new(());
+        let _turn = DRAG_WORK.lock().unwrap_or_else(|p| p.into_inner());
         let _ = build_drag_thumbnail(&clean_path);
     });
+}
+
+pub fn evict_drag_thumbnail(path: &Path) {
+    let clean_path = normalize_win32_path(path);
+    if let Ok(mut cache) = thumbnail_cache().lock() {
+        cache.remove(&clean_path);
+        cache.remove(path);
+    }
 }
 
 pub fn build_drag_thumbnail(path: &Path) -> Result<Arc<DragThumbnail>, HostError> {
@@ -350,7 +360,7 @@ pub(crate) mod win {
             if hbitmap.is_invalid() {
                 return false;
             }
-            let mut drag_image = SHDRAGIMAGE {
+            let drag_image = SHDRAGIMAGE {
                 sizeDragImage: SIZE {
                     cx: thumb.width as i32,
                     cy: thumb.height as i32,
@@ -367,7 +377,7 @@ pub(crate) mod win {
                 CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_ALL);
             if let Ok(helper) = helper_res {
                 if helper
-                    .InitializeFromBitmap(&mut drag_image, data_object)
+                    .InitializeFromBitmap(&drag_image, data_object)
                     .is_ok()
                 {
                     return true;

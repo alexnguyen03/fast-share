@@ -75,6 +75,14 @@ pub fn require_lan_host(host: &str) -> Result<(), HostError> {
     }
 }
 
+fn is_lan(ip: Ipv4Addr) -> bool {
+    if ip.is_loopback() {
+        return true;
+    }
+    let [a, b, _, _] = ip.octets();
+    a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168)
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_qr;
@@ -95,12 +103,4 @@ mod tests {
         }"#;
         assert_eq!(parse_qr(payload).unwrap_err(), HostError::Unreachable);
     }
-}
-
-fn is_lan(ip: Ipv4Addr) -> bool {
-    if ip.is_loopback() {
-        return true;
-    }
-    let [a, b, _, _] = ip.octets();
-    a == 10 || (a == 172 && (16..=31).contains(&b)) || (a == 192 && b == 168)
 }

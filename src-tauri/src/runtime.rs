@@ -15,14 +15,14 @@ use tauri::{Emitter, Manager};
 use crate::adapters::channel::{handshake_responder, sas, Established, Frames, Session};
 use crate::adapters::keys::{load_or_create_keys, KeyPair};
 use crate::adapters::phone_client::open_relay;
-use crate::adapters::{lan_ipv4, FsStore, HostCert, OsClipboard, OsNotifier};
+use crate::adapters::{lan_ipv4, write_image_to_dir, FsStore, HostCert, OsClipboard, OsNotifier};
 use crate::domain::{
-    mailbox_for, BatchId, DeviceId, DeviceTrust, HostError, Hello, Msg, PcId, QrPayload,
+    mailbox_for, BatchId, DeviceId, DeviceTrust, Hello, HostError, ImageId, Msg, PcId, QrPayload,
     RelayInfo, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
 };
-use crate::ports::{Clock, Store, SystemClock};
+use crate::ports::{Clock, ImageRecord, Store, SystemClock};
 use crate::use_cases::{
-    authorize_batch, base64_key, commit_validated_batch, decode_batch_images, ingest_text,
+    authorize_batch, base64_key, decode_batch_images, finish_committed_batch, ingest_text,
     issue_ticket, reject_device, request_pairing, PairingTicket,
 };
 
@@ -93,6 +93,8 @@ pub struct HostInner {
     pub server_handle: Option<axum_server::Handle>,
     pub phone: PhoneIdentity,
     pub known_pcs: Vec<KnownPc>,
+    pub pair_tasks: HashMap<PcId, tauri::async_runtime::JoinHandle<()>>,
+    pub qr_cache: Option<(String, String)>,
     pub window_prefs: WindowPrefs,
     pub data_dir: std::path::PathBuf,
 }
@@ -138,6 +140,9 @@ pub fn start(app: tauri::AppHandle) -> Result<(), String> {
         .path()
         .app_data_dir()
         .map_err(|error| error.to_string())?;
+    if let Ok(legacy_cache) = app.path().app_cache_dir() {
+        let _ = std::fs::remove_dir_all(legacy_cache.join("thumbs"));
+    }
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let mut store = FsStore::open(dir.join("host")).map_err(|error| error.to_string())?;
     let settings = store.load_settings().map_err(|error| error.to_string())?;
@@ -146,12 +151,20 @@ pub fn start(app: tauri::AppHandle) -> Result<(), String> {
         SystemClock.now(),
         settings.history_retention_days,
     );
-    let cert = crate::adapters::load_or_create(&dir).map_err(|error| error.to_string())?;
+    let is_mobile = cfg!(any(target_os = "ios", target_os = "android"));
+    let cert = if is_mobile {
+        HostCert {
+            cert_der: Vec::new(),
+            key_der: Vec::new(),
+            fingerprint: String::new(),
+        }
+    } else {
+        crate::adapters::load_or_create(&dir).map_err(|error| error.to_string())?
+    };
     let pc_id = load_pc_id(&dir).map_err(|error| error.to_string())?;
     let keys = load_or_create_keys(&dir).map_err(|error| error.to_string())?;
     let phone = load_phone(&dir, &keys).map_err(|error| error.to_string())?;
     let known_pcs = load_known_pcs(&dir).map_err(|error| error.to_string())?;
-    let is_mobile = cfg!(any(target_os = "ios", target_os = "android"));
     let bind_ip = lan_ipv4();
     let binding = if is_mobile {
         None
@@ -170,7 +183,7 @@ pub fn start(app: tauri::AppHandle) -> Result<(), String> {
     };
     let shared = SharedHost(Arc::new(Mutex::new(HostInner {
         store,
-        clipboard: OsClipboard,
+        clipboard: OsClipboard::new(),
         notifier: OsNotifier::new(app.clone()),
         ticket,
         pc_id,
@@ -188,7 +201,9 @@ pub fn start(app: tauri::AppHandle) -> Result<(), String> {
         server_handle: None,
         phone,
         known_pcs,
-        window_prefs: WindowPrefs::default(),
+        pair_tasks: HashMap::new(),
+        qr_cache: None,
+        window_prefs: load_window_prefs(&dir),
         data_dir: dir,
     })));
     app.manage(shared.clone());
@@ -487,7 +502,21 @@ async fn await_pairing<F: Frames>(
     hash: &[u8],
     peer: IpAddr,
 ) -> bool {
-    if !allow_pair_attempt(peer) {
+    let device_id_probe = DeviceId::from_public_key(remote_public);
+    let has_valid_qr_token = hello.pairing_token.as_deref().is_some_and(|given| {
+        shared.lock().is_ok_and(|mut host| {
+            host.refresh_ticket();
+            !host.ticket.used && host.ticket.token == given
+        })
+    });
+    let allowed = if peer.is_unspecified() {
+        // Relay hides client IP: rate-limit per key, with an overall relay ceiling unless QR-vouched.
+        allow_pair_key(format!("relay-key:{}", device_id_probe.as_str()), 6)
+            && (has_valid_qr_token || allow_pair_key("relay-global".into(), 30))
+    } else {
+        allow_pair_attempt(peer)
+    };
+    if !allowed {
         let _ = session
             .send(frames, &Msg::Error { code: "busy".into() })
             .await;
@@ -591,9 +620,12 @@ async fn receive_images<F: Frames>(
     count: usize,
 ) -> Result<(), HostError> {
     let batch_id = BatchId::parse(batch_id)?;
-    let already_stored = {
+    let (already_stored, images_dir) = {
         let host = shared.lock()?;
-        authorize_batch(&host.store, device_id, &batch_id, count)?
+        (
+            authorize_batch(&host.store, device_id, &batch_id, count)?,
+            host.store.images_dir(),
+        )
     };
     let mut images = Vec::with_capacity(count);
     let mut total = 0usize;
@@ -601,30 +633,65 @@ async fn receive_images<F: Frames>(
         let Some(Msg::Item { size }) = session.recv(frames).await? else {
             return Err(HostError::Channel("expected an image".into()));
         };
-        let size = size as usize;
-        total += size;
-        if size > MAX_IMAGE_BYTES || total > MAX_BATCH_BYTES {
-            return Err(HostError::ImageTooLarge);
-        }
-        images.push(session.recv_chunks(frames, size).await?);
+        total = checked_accumulate_image_bytes(total, size as usize)?;
+        images.push(session.recv_chunks(frames, size as usize).await?);
     }
     expect_end(session, frames).await?;
     if already_stored {
         return Ok(());
     }
-    let validated = tokio::task::spawn_blocking(move || decode_batch_images(&images))
-        .await
-        .map_err(storage_error)??;
+    // Decode, re-encode, and flush PNG files to disk off the async runtime without holding the host mutex.
+    let (validated, records) = tokio::task::spawn_blocking(move || -> Result<_, HostError> {
+        let validated = decode_batch_images(&images)?;
+        let mut records: Vec<ImageRecord> = Vec::with_capacity(validated.len());
+        for image in &validated {
+            let image_id = ImageId::generate();
+            let file_name = format!("image-{}.png", image_id.as_str());
+            if let Err(err) = write_image_to_dir(&images_dir, &file_name, &image.png) {
+                for written in &records {
+                    let _ = std::fs::remove_file(images_dir.join(&written.file_name));
+                }
+                return Err(err);
+            }
+            records.push(ImageRecord {
+                id: image_id,
+                file_name,
+                pinned: false,
+            });
+        }
+        Ok((validated, records))
+    })
+    .await
+    .map_err(storage_error)??;
+
     let mut host = shared.lock()?;
     let host = &mut *host;
-    commit_validated_batch(
+    match authorize_batch(&host.store, device_id, &batch_id, records.len()) {
+        Ok(false) => {}
+        Ok(true) => {
+            for record in &records {
+                let _ = host.store.remove_image_file(&record.file_name);
+            }
+            return Ok(());
+        }
+        Err(err) => {
+            for record in &records {
+                let _ = host.store.remove_image_file(&record.file_name);
+            }
+            return Err(err);
+        }
+    }
+    finish_committed_batch(
         &mut host.store,
         &host.clipboard,
         &host.notifier,
-        device_id,
-        batch_id,
-        &validated,
-        Utc::now(),
+        crate::use_cases::CommittedBatch {
+            device_id,
+            batch_id,
+            records,
+            first_image: validated.first(),
+            now: Utc::now(),
+        },
     )
 }
 
@@ -673,21 +740,54 @@ fn error_code(error: &HostError) -> &'static str {
     }
 }
 
+fn checked_accumulate_image_bytes(total: usize, size: usize) -> Result<usize, HostError> {
+    if size > MAX_IMAGE_BYTES {
+        return Err(HostError::ImageTooLarge);
+    }
+    let next = total.checked_add(size).ok_or(HostError::ImageTooLarge)?;
+    if next > MAX_BATCH_BYTES {
+        return Err(HostError::ImageTooLarge);
+    }
+    Ok(next)
+}
+
 /// At most 10 pairing attempts a minute per address, so a stranger on the Wi-Fi cannot flood the user.
 fn allow_pair_attempt(ip: IpAddr) -> bool {
-    static ATTEMPTS: OnceLock<Mutex<HashMap<IpAddr, Vec<Instant>>>> = OnceLock::new();
+    allow_pair_key(format!("ip:{ip}"), 10)
+}
+
+fn allow_pair_key(key: String, max_per_minute: usize) -> bool {
+    const MAX_TRACKED_KEYS: usize = 4_096;
+    static ATTEMPTS: OnceLock<Mutex<HashMap<String, Vec<Instant>>>> = OnceLock::new();
     let mut map = ATTEMPTS
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let now = Instant::now();
-    let recent = map.entry(ip).or_default();
-    recent.retain(|at| now.duration_since(*at) < Duration::from_secs(60));
-    if recent.len() >= 10 {
-        return false;
+    let window = Duration::from_secs(60);
+    if !map.contains_key(&key) && map.len() >= MAX_TRACKED_KEYS {
+        map.retain(|_, list| {
+            list.retain(|at| now.duration_since(*at) < window);
+            !list.is_empty()
+        });
+        if map.len() >= MAX_TRACKED_KEYS {
+            return false;
+        }
     }
-    recent.push(now);
-    true
+    let allowed = {
+        let recent = map.entry(key.clone()).or_default();
+        recent.retain(|at| now.duration_since(*at) < window);
+        if recent.len() >= max_per_minute {
+            false
+        } else {
+            recent.push(now);
+            true
+        }
+    };
+    if map.get(&key).is_some_and(Vec::is_empty) {
+        map.remove(&key);
+    }
+    allowed
 }
 
 impl SharedHost {
@@ -733,6 +833,21 @@ impl HostInner {
         })
     }
 
+    pub fn qr_png_base64(&mut self, payload: &QrPayload) -> Result<String, HostError> {
+        use base64::Engine;
+        let key = serde_json::to_string(payload)
+            .map_err(|error| HostError::Storage(error.to_string()))?;
+        if let Some((cached_key, cached_b64)) = &self.qr_cache {
+            if cached_key == &key {
+                return Ok(cached_b64.clone());
+            }
+        }
+        let png = qr_png(payload)?;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+        self.qr_cache = Some((key, encoded.clone()));
+        Ok(encoded)
+    }
+
     pub fn apply_discovered_hosts(
         &mut self,
         discovered: &[crate::adapters::DiscoveredHost],
@@ -770,6 +885,17 @@ impl HostInner {
         self.phone.name = name.trim().to_string();
         write_json(&self.data_dir.join("phone-identity.json"), &self.phone)
     }
+
+    pub fn save_window_prefs(&self) {
+        let _ = write_json(&self.data_dir.join("window-prefs.json"), &self.window_prefs);
+    }
+}
+
+fn load_window_prefs(dir: &std::path::Path) -> WindowPrefs {
+    std::fs::read_to_string(dir.join("window-prefs.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 pub fn qr_png(payload: &QrPayload) -> Result<Vec<u8>, HostError> {
@@ -1128,7 +1254,7 @@ mod tests {
         dest.relay = Some(info.clone());
 
         let image = vec![5u8; 120_000];
-        send_batch(&dest, &phone, "Phone", &BatchId::generate(), &[image.clone()])
+        send_batch(&dest, &phone, "Phone", &BatchId::generate(), std::slice::from_ref(&image))
             .await
             .unwrap();
         assert_eq!(*received.lock().unwrap(), vec![image]);
@@ -1232,5 +1358,18 @@ mod tests {
         assert!(!allow_pair_attempt(ip));
         let other: std::net::IpAddr = "10.99.0.8".parse().unwrap();
         assert!(allow_pair_attempt(other));
+    }
+
+    #[test]
+    fn oversized_item_size_never_overflows_batch_total() {
+        let initial = super::checked_accumulate_image_bytes(0, 1024).unwrap();
+        assert_eq!(
+            super::checked_accumulate_image_bytes(initial, usize::MAX),
+            Err(HostError::ImageTooLarge)
+        );
+        assert_eq!(
+            super::checked_accumulate_image_bytes(super::MAX_BATCH_BYTES - 10, 20),
+            Err(HostError::ImageTooLarge)
+        );
     }
 }

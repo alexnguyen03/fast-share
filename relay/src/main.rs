@@ -62,6 +62,42 @@ fn parse_args() -> Result<Args, String> {
     Ok(args)
 }
 
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        file.write_all(bytes).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, bytes).map_err(|e| e.to_string())
+    }
+}
+
+fn tighten_existing_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
 fn token(args: &Args) -> Result<Option<String>, String> {
     if args.allow_open {
         return Ok(None);
@@ -72,10 +108,11 @@ fn token(args: &Args) -> Result<Option<String>, String> {
     // First run without a token: make one and keep it, so a restart does not break the phones.
     let path = args.data_dir.join("token.txt");
     if let Ok(saved) = std::fs::read_to_string(&path) {
+        tighten_existing_permissions(&path);
         return Ok(Some(saved.trim().to_string()));
     }
     let made = uuid::Uuid::new_v4().simple().to_string();
-    std::fs::write(&path, &made).map_err(|e| e.to_string())?;
+    write_private(&path, made.as_bytes())?;
     Ok(Some(made))
 }
 
@@ -83,6 +120,7 @@ fn token(args: &Args) -> Result<Option<String>, String> {
 fn certificate(dir: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
     let (cert_path, key_path) = (dir.join("cert.der"), dir.join("key.der"));
     if let (Ok(cert), Ok(key)) = (std::fs::read(&cert_path), std::fs::read(&key_path)) {
+        tighten_existing_permissions(&key_path);
         return Ok((cert, key));
     }
     let key = rcgen::KeyPair::generate().map_err(|e| e.to_string())?;
@@ -92,7 +130,7 @@ fn certificate(dir: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
         .map_err(|e| e.to_string())?;
     let (cert, key) = (cert.der().to_vec(), key.serialize_der());
     std::fs::write(&cert_path, &cert).map_err(|e| e.to_string())?;
-    std::fs::write(&key_path, &key).map_err(|e| e.to_string())?;
+    write_private(&key_path, &key)?;
     Ok((cert, key))
 }
 

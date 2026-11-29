@@ -60,22 +60,16 @@ export function DesktopFrame({
   });
 
   React.useEffect(() => {
-    let unlistenDock: (() => void) | null = null;
-    let unlistenPair: (() => void) | null = null;
     void api.getWindowPrefs().then(setPrefs);
-    void api.onDockState((next) => {
+    const stopDock = api.onDockState((next) => {
       setPrefs(next);
-    }).then((stop) => {
-      unlistenDock = stop;
     });
-    void api.onDevicePairEvent((name) => {
+    const stopPair = api.onDevicePairEvent((name) => {
       showToast(en.deviceRequestToast(name));
-    }).then((stop) => {
-      unlistenPair = stop;
     });
     return () => {
-      unlistenDock?.();
-      unlistenPair?.();
+      stopDock();
+      stopPair();
     };
   }, []);
 

@@ -9,10 +9,11 @@ import { Label } from "../../shared/ui/label";
 type OverlayState = {
   enabled: boolean;
   side: "left" | "right";
-  accessibility: boolean;
-  /** The accessibility service is actually running, not only switched on in system settings. */
-  connected: boolean;
+  overlayPermission: boolean;
+  running: boolean;
   openOnScreenshot: boolean;
+  canPinTile?: boolean;
+  adbEnabled?: boolean;
   xiaomi: boolean;
 };
 
@@ -29,7 +30,7 @@ function readState(): OverlayState | null {
 export function QuickCaptureCard(): React.JSX.Element | null {
   const [state, setState] = React.useState(readState);
 
-  // The accessibility switch lives in system settings: re-read when the user comes back.
+  // Overlay and developer settings live in system settings: re-read when the user comes back.
   React.useEffect(() => {
     const refresh = () => setState(readState());
     window.addEventListener("focus", refresh);
@@ -47,7 +48,7 @@ export function QuickCaptureCard(): React.JSX.Element | null {
   const update = (next: Partial<OverlayState>) => {
     const merged = { ...state, ...next };
     bridge.setOverlay(merged.enabled, merged.side);
-    setState(merged);
+    setState(readState() ?? merged);
   };
 
   return (
@@ -67,62 +68,82 @@ export function QuickCaptureCard(): React.JSX.Element | null {
           checked={state.openOnScreenshot}
           onCheckedChange={(next) => {
             bridge.setOpenOnScreenshot(next === true);
-            setState({ ...state, openOnScreenshot: next === true });
+            setState(readState() ?? { ...state, openOnScreenshot: next === true });
           }}
         />
       </div>
-      <div className="grid grid-cols-2 gap-1.5">
-        {(["left", "right"] as const).map((side) => (
-          <Button
-            key={side}
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => update({ side })}
-            className={cn(
-              "rounded-lg text-xs",
-              state.side === side
-                ? "bg-accent font-semibold text-accent-foreground"
-                : "bg-secondary/60 text-foreground",
-            )}
-          >
-            {side === "left" ? en.handleSideLeft : en.handleSideRight}
-          </Button>
-        ))}
-      </div>
-      {!state.accessibility && (
-        <div className="flex flex-col gap-2 text-xs text-muted-foreground">
-          <p className="m-0">{en.quickCaptureSetup}</p>
-          <p className="m-0">{en.quickCaptureRestricted}</p>
-          <div className="grid grid-cols-2 gap-1.5">
+      {state.enabled && (
+        <div className="grid grid-cols-2 gap-1.5">
+          {(["left", "right"] as const).map((side) => (
             <Button
+              key={side}
               type="button"
-              variant="secondary"
+              variant="ghost"
               size="sm"
-              onClick={() => bridge.openAppInfo()}
+              onClick={() => update({ side })}
+              className={cn(
+                "rounded-lg text-xs",
+                state.side === side
+                  ? "bg-accent font-semibold text-accent-foreground"
+                  : "bg-secondary/60 text-foreground",
+              )}
             >
-              {en.openAppInfo}
+              {side === "left" ? en.handleSideLeft : en.handleSideRight}
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => bridge.openAccessibilitySettings()}
-            >
-              {en.openAccessibility}
-            </Button>
-          </div>
+          ))}
         </div>
       )}
-      {state.accessibility && !state.connected && (
+      {state.enabled && !state.overlayPermission && (
+        <div className="flex flex-col gap-2 text-xs text-muted-foreground">
+          <p className="m-0">{en.quickCaptureSetup}</p>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => bridge.openOverlaySettings()}
+          >
+            {en.allowOverlayPermission}
+          </Button>
+        </div>
+      )}
+      {state.enabled && state.overlayPermission && !state.running && (
         <div className="flex flex-col gap-2 text-xs text-destructive">
           <p className="m-0">{en.quickCaptureNotRunning}</p>
           <Button
             type="button"
+            variant="secondary"
             size="sm"
-            onClick={() => bridge.openAccessibilitySettings()}
+            onClick={() => bridge.openAppInfo()}
           >
-            {en.openAccessibility}
+            {en.openAppInfo}
           </Button>
+        </div>
+      )}
+      <div className="flex flex-col gap-2 text-xs text-muted-foreground">
+        <p className="m-0">{en.quickTileHint}</p>
+        {state.canPinTile && bridge.requestQuickTile && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => bridge.requestQuickTile?.()}
+          >
+            {en.addQuickTile}
+          </Button>
+        )}
+      </div>
+      {state.adbEnabled && (
+        <div className="flex flex-col gap-2 rounded-lg bg-secondary/70 p-2.5 text-xs text-muted-foreground">
+          <p className="m-0">{en.adbActiveWarning}</p>
+          {bridge.openDeveloperSettings && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => bridge.openDeveloperSettings?.()}
+            >
+              {en.openDeveloperOptions}
+            </Button>
+          )}
         </div>
       )}
       {state.xiaomi && (

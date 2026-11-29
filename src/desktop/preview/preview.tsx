@@ -93,16 +93,10 @@ function PreviewScreen({
   }, []);
 
   React.useEffect(() => {
-    let stop: (() => void) | null = null;
-    void api
-      .onPreviewOpen((ids, index) => {
-        setRequest({ ids, index });
-        void api.listHistory().then(setBatches);
-      })
-      .then((unlisten) => {
-        stop = unlisten;
-      });
-    return () => stop?.();
+    return api.onPreviewOpen((ids, index) => {
+      setRequest({ ids, index });
+      void api.listHistory().then(setBatches);
+    });
   }, []);
 
   React.useEffect(() => {

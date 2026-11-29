@@ -131,6 +131,10 @@ export function relativeTime(iso: string): string {
   return en.daysAgo(Math.floor(hours / 24));
 }
 
+function batchDeviceKey(batch: HistoryBatch): string {
+  return batch.phoneId ?? batch.phoneName;
+}
+
 function flattenAndGroup(
   batches: HistoryBatch[],
   deviceFilter: string,
@@ -141,7 +145,7 @@ function flattenAndGroup(
     if (
       deviceFilter !== "all" &&
       deviceFilter !== "pinned" &&
-      batch.phoneName !== deviceFilter
+      batchDeviceKey(batch) !== deviceFilter
     ) {
       continue;
     }
@@ -487,7 +491,7 @@ function HistoryTile({
             }
           }}
           className={cn(
-            "group relative aspect-[4/5] w-full cursor-pointer overflow-hidden rounded-xl border-0 bg-muted p-0 transition-transform focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none active:scale-[0.99]",
+            "history-tile group relative aspect-[4/5] w-full cursor-pointer overflow-hidden rounded-xl border-0 bg-muted p-0 transition-transform focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:outline-none active:scale-[0.99]",
             selected && "ring-2 ring-primary",
           )}
         >
@@ -713,21 +717,28 @@ function DesktopHistoryScreen({
   );
 
   React.useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    void api.onHistoryFocus((batchId) => {
+    return api.onHistoryFocus((batchId) => {
       void reload(batchId);
-    }).then((stop) => {
-      unlisten = stop;
     });
-    return () => {
-      unlisten?.();
-    };
   }, [reload]);
 
-  const deviceNames = React.useMemo(
-    () => Array.from(new Set(batches.map((b) => b.phoneName))),
-    [batches],
-  );
+  const deviceOptions = React.useMemo(() => {
+    const byKey = new Map<string, string>();
+    for (const batch of batches) {
+      const key = batchDeviceKey(batch);
+      if (!byKey.has(key)) {
+        byKey.set(key, batch.phoneName);
+      }
+    }
+    const counts = new Map<string, number>();
+    for (const name of byKey.values()) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return Array.from(byKey.entries()).map(([key, name]) => ({
+      key,
+      label: (counts.get(name) ?? 0) > 1 ? `${name} (${key.slice(0, 4)})` : name,
+    }));
+  }, [batches]);
 
   const hasPinnedAny = React.useMemo(
     () =>
@@ -742,7 +753,7 @@ function DesktopHistoryScreen({
       ? hasPinnedAny
         ? "pinned"
         : "all"
-      : deviceFilter !== "all" && !deviceNames.includes(deviceFilter)
+      : deviceFilter !== "all" && !deviceOptions.some((opt) => opt.key === deviceFilter)
         ? "all"
         : deviceFilter;
 
@@ -758,7 +769,7 @@ function DesktopHistoryScreen({
         (b) =>
           effectiveFilter === "all" ||
           effectiveFilter === "pinned" ||
-          b.phoneName === effectiveFilter,
+          batchDeviceKey(b) === effectiveFilter,
       )
       .flatMap((b) =>
         b.texts.map((t) => ({
@@ -961,9 +972,9 @@ function DesktopHistoryScreen({
             {hasPinnedAny ? (
               <SelectItem value="pinned">{en.pinnedFilter}</SelectItem>
             ) : null}
-            {deviceNames.map((name) => (
-              <SelectItem key={name} value={name}>
-                {name}
+            {deviceOptions.map((device) => (
+              <SelectItem key={device.key} value={device.key}>
+                {device.label}
               </SelectItem>
             ))}
           </SelectContent>

@@ -2,13 +2,12 @@ import * as React from "react";
 import {
   ArrowUpRight,
   Circle,
-  ChevronLeft,
-  ChevronRight,
+  CircleX,
+  Clock,
   CopyPlus,
   Eraser,
   Grid,
   ImagePlus,
-  PenTool,
   Loader2,
   Redo2,
   Slash,
@@ -19,7 +18,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { en } from "../../shared/locales/en";
-import { markColors, type EditorTool, type Mark, type ShapeTool } from "../../shared/tools";
+import { markColors, type EditorTool, type Mark } from "../../shared/tools";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,6 +34,7 @@ import { Input } from "../../shared/ui/input";
 import { getOrCreateRoot } from "../../shared/ui/render";
 import { ColorPickerButton } from "../../shared/ui/color-picker";
 import { filesToBase64 } from "../devices/devices";
+import { blurGridSize, exportDimensions, MAX_CANVAS_EDGE } from "./blur";
 import { dragCrop, FULL_CROP, isFullCrop, type CropGrip, type CropRect } from "./crop";
 
 export type Draft = {
@@ -55,18 +55,27 @@ type Options = {
 };
 
 const toolIcons: Record<EditorTool, React.ReactNode> = {
-  line: <Slash className="h-4 w-4" />,
-  rect: <Square className="h-4 w-4" />,
-  ellipse: <Circle className="h-4 w-4" />,
-  arrow: <ArrowUpRight className="h-4 w-4" />,
-  blur: <Grid className="h-4 w-4" />,
-  text: <Type className="h-4 w-4" />,
-  erase: <Eraser className="h-4 w-4" />,
+  line: <Slash className="h-5.5 w-5.5" />,
+  rect: <Square className="h-5.5 w-5.5" />,
+  ellipse: <Circle className="h-5.5 w-5.5" />,
+  arrow: <ArrowUpRight className="h-5.5 w-5.5" />,
+  blur: <Grid className="h-5.5 w-5.5" />,
+  text: <Type className="h-5.5 w-5.5" />,
+  erase: <Eraser className="h-5.5 w-5.5" />,
 };
 
-const SHAPES: ShapeTool[] = ["line", "rect", "ellipse", "arrow"];
-// Room around the picture so the crop handles on its edges can be grabbed.
-const STAGE_PAD = 22;
+// the dock order: shapes first, then the rest
+const DOCK_TOOLS: Array<[EditorTool, string]> = [
+  ["arrow", en.arrow],
+  ["line", en.line],
+  ["rect", en.rectangle],
+  ["ellipse", en.circle],
+  ["text", en.text],
+  ["blur", en.blur],
+  ["erase", en.erase],
+];
+// The picture fills the stage edge to edge; the crop grips sit on its border.
+const STAGE_PAD = 0;
 
 function SendIcon({ className }: { className?: string }): React.JSX.Element {
   return (
@@ -89,10 +98,35 @@ function SendIcon({ className }: { className?: string }): React.JSX.Element {
   );
 }
 
+function DoneMenuItem({
+  label,
+  icon,
+  danger,
+  disabled,
+  onSelect,
+}: {
+  label: string;
+  icon: React.ReactNode;
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+}): React.JSX.Element {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={disabled}
+      onClick={onSelect}
+      className={`flex min-h-12 w-full cursor-pointer items-center justify-between gap-6 rounded-xl border-0 bg-transparent px-3 text-left text-base font-medium active:bg-secondary disabled:opacity-40 ${danger ? "text-destructive" : "text-foreground"}`}
+    >
+      {label}
+      {icon}
+    </button>
+  );
+}
+
 function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element {
   const [tool, setTool] = React.useState<EditorTool>("arrow");
-  const [shape, setShape] = React.useState<ShapeTool>("arrow");
-  const [shapesOpen, setShapesOpen] = React.useState<boolean>(false);
   // the crop frame while a grip is dragged; committed as a crop mark on release
   const cropDragRef = React.useRef<{ grip: CropGrip; rect: CropRect } | null>(null);
   const [color, setColor] = React.useState<string>(markColors[0]);
@@ -109,8 +143,8 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
   const textTapRef =React.useRef<{ x: number; y: number } | null>(null);
   const [sending, setSending] = React.useState<boolean>(false);
   const [statusLine, setStatusLine] = React.useState<string>("");
-  const [markup, setMarkup] = React.useState<boolean>(true);
   const [deleteOpen, setDeleteOpen] = React.useState<boolean>(false);
+  const [doneMenuOpen, setDoneMenuOpen] = React.useState<boolean>(false);
   const [discardEditsOpen, setDiscardEditsOpen] = React.useState<boolean>(false);
   const [discardAllOpen, setDiscardAllOpen] = React.useState<boolean>(false);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -120,6 +154,22 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
   React.useEffect(() => {
     options.onChange?.();
   }, [version]);
+
+  // Back must not drop the toss silently: a sentinel history entry turns it into the Done menu.
+  React.useEffect(() => {
+    history.pushState({ fsEditor: true }, "");
+    const onBack = (): void => {
+      history.pushState({ fsEditor: true }, "");
+      setDoneMenuOpen(true);
+    };
+    window.addEventListener("popstate", onBack);
+    return () => {
+      window.removeEventListener("popstate", onBack);
+      if ((history.state as { fsEditor?: boolean } | null)?.fsEditor) {
+        history.back();
+      }
+    };
+  }, []);
 
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const stageBoxRef = React.useRef<HTMLDivElement | null>(null);
@@ -430,70 +480,124 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
     }
   }
 
-  const shapeLabels: Record<ShapeTool, string> = {
-    line: en.line,
-    rect: en.rectangle,
-    ellipse: en.circle,
-    arrow: en.arrow,
-  };
-  const shapeActive = (SHAPES as EditorTool[]).includes(tool);
-  const toolButtons: Array<[EditorTool, string]> = [
-    ["blur", en.blur],
-    ["text", en.text],
-    ["erase", en.erase],
-  ];
-
   return (
-    <section className="panel editor relative flex h-[100svh] max-h-[100svh] w-full flex-col overflow-hidden bg-background px-2.5 pb-2 text-foreground sm:px-3.5">
-      <header className="flex items-center justify-between gap-2 pt-1">
+    <section className="panel editor relative flex h-[100svh] max-h-[100svh] w-full flex-col overflow-hidden bg-background text-foreground">
+      <header className="flex items-center gap-1 px-2.5 pt-1 pb-1">
         <Button
           variant="ghost"
           aria-label={en.done}
-          onClick={() => {
-            options.onClose();
-          }}
-          className="h-11 px-2 text-base font-semibold"
+          aria-haspopup="menu"
+          aria-expanded={doneMenuOpen}
+          onClick={() => setDoneMenuOpen((open) => !open)}
+          className="h-11 min-w-11 rounded-full px-3 text-base font-semibold"
         >
           {en.done}
         </Button>
-        <Button
-          variant="ghost"
-          onClick={() => setDiscardAllOpen(true)}
-          className="mr-auto h-11 px-2 text-base text-destructive hover:text-destructive"
-        >
-          {en.discardAll}
-        </Button>
-        <div className="flex items-center gap-1">
+        <div className="mr-auto flex items-center">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={en.undo}
+            title={en.undo}
+            disabled={(currentDraft?.marks.length ?? 0) === 0}
+            className="h-11 w-11 rounded-full"
+            onClick={() => undoMark()}
+          >
+            <Undo2 className="h-5 w-5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={en.redo}
+            title={en.redo}
+            disabled={removedMarks.length === 0}
+            className="h-11 w-11 rounded-full"
+            onClick={() => redoMark()}
+          >
+            <Redo2 className="h-5 w-5" />
+          </Button>
+        </div>
         <Button
           variant="ghost"
           size="icon"
-          aria-label={en.markup}
-          aria-pressed={markup}
-          // soft like the tab bar: tinted when on, plain icon when off
-          className={markup ? "h-11 w-11 rounded-full bg-accent text-primary hover:bg-accent" : "h-11 w-11 rounded-full text-muted-foreground"}
-          onClick={() => setMarkup(!markup)}
+          aria-label={en.discardEdits}
+          title={en.discardEdits}
+          disabled={(currentDraft?.marks.length ?? 0) === 0}
+          className="h-11 w-11 rounded-full"
+          onClick={() => setDiscardEditsOpen(true)}
         >
-          <PenTool className="h-5 w-5" />
+          <RotateCcw className="h-5.5 w-5.5" />
         </Button>
         <Button
           variant="ghost"
+          size="icon"
+          aria-label={en.addImage}
+          title={en.addImage}
+          className="h-11 w-11 rounded-full"
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <ImagePlus className="h-5.5 w-5.5" />
+        </Button>
+        <Button
           size="icon"
           aria-label={en.sendCount(options.drafts.length)}
           title={en.sendCount(options.drafts.length)}
-          className="h-11 w-11 rounded-full bg-accent text-primary hover:bg-accent"
+          className="ml-1 h-11 w-11 rounded-full"
           disabled={sending || options.drafts.length === 0}
           onClick={() => {
             void handleSend();
           }}
         >
-          {sending ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <SendIcon className="h-5 w-5" />
-          )}
+          {sending ? <Loader2 className="h-5 w-5 animate-spin" /> : <SendIcon className="h-5 w-5" />}
         </Button>
-        </div>
       </header>
+
+      {doneMenuOpen ? (
+        <>
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={en.cancel}
+            className="fixed inset-0 z-40 cursor-default border-0 bg-transparent"
+            onClick={() => setDoneMenuOpen(false)}
+          />
+          <div
+            role="menu"
+            className="absolute top-14 left-2.5 z-50 min-w-60 rounded-2xl border border-border bg-card p-1 shadow-lg"
+          >
+            <DoneMenuItem
+              label={en.editLater}
+              icon={<Clock className="h-5 w-5" />}
+              onSelect={() => {
+                setDoneMenuOpen(false);
+                options.onClose();
+              }}
+            />
+            <div role="separator" className="mx-2 my-1 h-px bg-border" />
+            {options.drafts.length > 1 ? (
+              <DoneMenuItem
+                danger
+                label={en.discardAll}
+                icon={<CircleX className="h-5 w-5" />}
+                onSelect={() => {
+                  setDoneMenuOpen(false);
+                  setDiscardAllOpen(true);
+                }}
+              />
+            ) : null}
+            <DoneMenuItem
+              danger
+              label={en.deleteImage}
+              icon={<Trash2 className="h-5 w-5" />}
+              disabled={options.drafts.length === 0}
+              onSelect={() => {
+                setDoneMenuOpen(false);
+                setDeleteOpen(true);
+              }}
+            />
+          </div>
+        </>
+      ) : null}
 
 
       <AlertDialog open={discardAllOpen} onOpenChange={setDiscardAllOpen}>
@@ -540,10 +644,10 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
         </AlertDialogContent>
       </AlertDialog>
 
-      <div className="relative flex min-h-0 flex-1 pt-2">
+      <div className="relative flex min-h-0 flex-1">
       <div
         ref={stageBoxRef}
-        className="editor-stage relative min-w-0 flex-1 overflow-hidden rounded-xl bg-muted"
+        className="editor-stage relative min-w-0 flex-1 overflow-hidden"
       >
         <canvas
           ref={canvasRef}
@@ -589,7 +693,6 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
                 return;
               }
             }
-            setShapesOpen(false);
             if (currentDraft && raw) {
               const view = viewRectRef.current;
               const grip = cropGripAt(cropOf(currentDraft), raw.x * view.w, raw.y * view.h, view);
@@ -883,174 +986,73 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
         ) : null}
       </div>
 
-        {markup && shapesOpen ? (
-          <div className="absolute inset-x-3 bottom-3 z-30 flex items-center justify-around rounded-3xl bg-background p-3 shadow-xl ring-1 ring-border">
-            {SHAPES.map((name) => (
-              <Button
-                key={name}
-                variant="ghost"
-                size="icon"
-                aria-label={shapeLabels[name]}
-                aria-pressed={shape === name}
-                title={shapeLabels[name]}
-                className={
-                  shape === name
-                    ? "h-14 w-14 rounded-full bg-muted ring-2 ring-primary"
-                    : "h-12 w-12 rounded-full bg-muted"
-                }
-                onClick={() => {
-                  setShape(name);
-                  setTool(name);
-                  setShapesOpen(false);
-                }}
-              >
-                {toolIcons[name]}
-              </Button>
-            ))}
+      </div>
+
+      <div className="flex flex-col gap-2 px-2.5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]">
+        {options.drafts.length > 1 ? (
+          <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto p-0.5 [scrollbar-width:none]">
+              {options.drafts.map((item, index) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={`${en.image} ${index + 1}`}
+                  aria-current={index === selected}
+                  onClick={() => selectDraftAt(index)}
+                  className={`h-11 w-11 shrink-0 cursor-pointer overflow-hidden rounded-[10px] border-2 bg-muted p-0 ${index === selected ? "border-primary" : "border-transparent"}`}
+                >
+                  <img
+                    src={imageDataUrl(item.pngBase64)}
+                    alt=""
+                    decoding="async"
+                    className="h-full w-full object-cover"
+                  />
+                </button>
+              ))}
+            </div>
           </div>
         ) : null}
 
-        {markup ? (
-          <div className="absolute top-1/2 right-1.5 z-10 flex -translate-y-1/2 flex-col items-center gap-1 rounded-full bg-muted/90 p-1">
+        {statusLine ? (
+          <p role="alert" className="m-0 text-center text-xs font-medium text-destructive">
+            {statusLine}
+          </p>
+        ) : null}
+
+        <div
+          role="toolbar"
+          aria-label={en.markup}
+          className="grid grid-cols-8 items-center p-1.5"
+        >
+          {DOCK_TOOLS.map(([name, label]) => (
             <Button
+              key={name}
               variant="ghost"
-              size="icon"
-              aria-label={en.undo}
-              disabled={(currentDraft?.marks.length ?? 0) === 0}
-              className="h-10 w-10 rounded-full"
-              onClick={() => undoMark()}
+              aria-label={label}
+              aria-pressed={tool === name}
+              title={label}
+              disabled={options.drafts.length === 0}
+              className={
+                tool === name
+                  ? "h-11 min-w-11 rounded-[14px] bg-accent p-0 text-primary hover:bg-accent"
+                  : "h-11 min-w-11 rounded-[14px] p-0 text-muted-foreground"
+              }
+              onClick={() => setTool(name)}
             >
-              <Undo2 className="h-4 w-4" />
+              {toolIcons[name]}
             </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={en.redo}
-              disabled={removedMarks.length === 0}
-              className="h-10 w-10 rounded-full"
-              onClick={() => redoMark()}
-            >
-              <Redo2 className="h-4 w-4" />
-            </Button>
-            {/* Always in the bar so it can be found; greyed out until there is an edit. */}
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={en.discardEdits}
-              title={en.discardEdits}
-              disabled={(currentDraft?.marks.length ?? 0) === 0}
-              className="h-10 w-10 rounded-full text-destructive hover:text-destructive"
-              onClick={() => setDiscardEditsOpen(true)}
-            >
-              <RotateCcw className="h-4 w-4" />
-            </Button>
-            <div className="my-0.5 h-px w-6 bg-border" />
-            <Button
-              variant={shapeActive ? "default" : "ghost"}
-              size="icon"
-              aria-label={en.shapes}
-              aria-expanded={shapesOpen}
-              title={en.shapes}
-              className="h-10 w-10 rounded-full"
-              onClick={() => {
-                setTool(shape);
-                setShapesOpen((open) => !open);
-              }}
-            >
-              {toolIcons[shape]}
-            </Button>
-            {toolButtons.map(([name, label]) => (
-              <Button
-                key={name}
-                variant={tool === name ? "default" : "ghost"}
-                size="icon"
-                aria-label={label}
-                aria-pressed={tool === name}
-                title={label}
-                className="h-10 w-10 rounded-full"
-                onClick={() => {
-                  setTool(name);
-                  setShapesOpen(false);
-                }}
-              >
-                {toolIcons[name]}
-              </Button>
-            ))}
+          ))}
+          <div className="flex h-11 items-center justify-center">
             <ColorPickerButton
               value={color}
               label={en.customColor}
               title={en.customColor}
-              className="h-9 w-9"
+              className="h-7 w-7"
               onChange={setColor}
             />
-            <div className="my-0.5 h-px w-6 bg-border" />
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={en.addImage}
-              title={en.addImage}
-              className="h-10 w-10 rounded-full"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <ImagePlus className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={en.deleteImage}
-              title={en.deleteImage}
-              disabled={options.drafts.length === 0}
-              className="h-10 w-10 rounded-full text-destructive"
-              onClick={() => setDeleteOpen(true)}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </div>
-        ) : null}
-      </div>
-
-      {options.drafts.length > 1 ? (
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center pt-3 pb-[max(1rem,env(safe-area-inset-bottom,0px))]">
-          <div />
-          <div className="flex justify-center gap-1">
-            {options.drafts.map((item, index) => (
-              <button
-                key={item.id}
-                type="button"
-                aria-label={`${en.image} ${index + 1}`}
-                className="p-1"
-                onClick={() => selectDraftAt(index)}
-              >
-                <span
-                  className={`block h-2 w-2 rounded-full ${index === selected ? "bg-foreground" : "bg-foreground/30"}`}
-                />
-              </button>
-            ))}
-          </div>
-          <div className="flex justify-end gap-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={en.prevImage}
-              className="h-9 w-9 rounded-full"
-              onClick={() => swipeTo(-1)}
-            >
-              <ChevronLeft className="h-5 w-5" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={en.nextImage}
-              className="h-9 w-9 rounded-full"
-              onClick={() => swipeTo(1)}
-            >
-              <ChevronRight className="h-5 w-5" />
-            </Button>
           </div>
         </div>
-      ) : (
-        <div className="pb-[max(1rem,env(safe-area-inset-bottom,0px))]" />
-      )}
+      </div>
 
       <Input
         ref={fileInputRef}
@@ -1087,14 +1089,6 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <footer className="absolute bottom-[max(0.5rem,env(safe-area-inset-bottom,0px))] left-3 right-3 z-10 flex justify-center">
-        {statusLine ? (
-          <p className="m-0 max-w-sm rounded-full bg-background/80 px-3 py-1.5 text-center text-xs font-medium text-destructive backdrop-blur-sm">
-            {statusLine}
-          </p>
-        ) : null}
-      </footer>
     </section>
   );
 }
@@ -1439,9 +1433,10 @@ function drawMark(
   const dy = view.y + mark.y * view.h;
   const dw = mark.w * view.w;
   const dh = mark.h * view.h;
+  const grid = blurGridSize(mark.w, mark.h, view.w, view.h);
   const sample = document.createElement("canvas");
-  sample.width = Math.max(1, Math.round(dw / 12));
-  sample.height = Math.max(1, Math.round(dh / 12));
+  sample.width = grid.cols;
+  sample.height = grid.rows;
   const sampleContext = sample.getContext("2d");
   if (!sampleContext) {
     return;
@@ -1457,8 +1452,10 @@ function drawMark(
     sample.width,
     sample.height,
   );
+  context.save();
   context.imageSmoothingEnabled = false;
   context.drawImage(sample, dx, dy, dw, dh);
+  context.restore();
 }
 
 function drawArrow(
@@ -1633,21 +1630,26 @@ function haloColor(color: string): string {
 }
 
 async function exportDraft(item: Draft): Promise<string> {
-  if (item.marks.length === 0) {
-    return item.pngBase64;
-  }
   const source = item.pngBase64.trim();
   const isJpeg = source.startsWith("/9j/");
   const image = await loadImage(imageDataUrl(source));
-  const renderScale = Math.min(1, 8192 / Math.max(image.naturalWidth, image.naturalHeight));
-  const canvasWidth = Math.max(1, Math.round(image.naturalWidth * renderScale));
-  const canvasHeight = Math.max(1, Math.round(image.naturalHeight * renderScale));
+  if (
+    item.marks.length === 0 &&
+    image.naturalWidth <= MAX_CANVAS_EDGE &&
+    image.naturalHeight <= MAX_CANVAS_EDGE
+  ) {
+    return item.pngBase64;
+  }
+  const { width: canvasWidth, height: canvasHeight } = exportDimensions(
+    image.naturalWidth,
+    image.naturalHeight,
+  );
   const canvas = document.createElement("canvas");
   canvas.width = canvasWidth;
   canvas.height = canvasHeight;
   const context = canvas.getContext("2d");
   if (!context) {
-    return item.pngBase64;
+    throw new Error(en.tossFailed);
   }
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
@@ -1667,7 +1669,11 @@ async function exportDraft(item: Draft): Promise<string> {
       ? output.toDataURL(exportMime, 0.95)
       : output.toDataURL(exportMime);
   const comma = dataUrl.indexOf(",");
-  return comma >= 0 ? dataUrl.slice(comma + 1) : item.pngBase64;
+  const encoded = comma >= 0 ? dataUrl.slice(comma + 1) : "";
+  if (!encoded) {
+    throw new Error(en.tossFailed);
+  }
+  return encoded;
 }
 
 function cropCanvas(

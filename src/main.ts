@@ -1,7 +1,5 @@
 import { api } from "./shared/commands";
-import { mountDesktop } from "./desktop/history/history";
-import { mountPreview, type PreviewRequest } from "./desktop/preview/preview";
-import { mountPhone } from "./phone/send/send";
+import type { PreviewRequest } from "./desktop/preview/preview";
 import "./styles.css";
 
 const root = document.querySelector<HTMLElement>("#app");
@@ -20,15 +18,18 @@ async function boot(): Promise<void> {
       }
     });
     document.documentElement.classList.add("preview");
+    const { mountPreview } = await import("./desktop/preview/preview");
     await mountPreview(root, previewRequest);
     return;
   }
   const surface = await api.surface();
   document.documentElement.classList.add(surface);
   if (surface === "phone") {
+    const { mountPhone } = await import("./phone/send/send");
     await mountPhone(root);
     return;
   }
+  const { mountDesktop } = await import("./desktop/history/history");
   await mountDesktop(root);
 }
 

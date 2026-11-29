@@ -1,4 +1,7 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -9,6 +12,7 @@ const mainActivity = join(
   root,
   "src-tauri/gen/android/app/src/main/java/com/alexnguyen03/fastshare/MainActivity.kt",
 );
+const ciKeystoreProps = join(root, "src-tauri/gen/android/keystore.properties");
 const marker = 'apply(from = file("../../../../scripts/android-signing.gradle"))';
 
 if (!existsSync(gradle)) {
@@ -16,7 +20,91 @@ if (!existsSync(gradle)) {
   process.exit(1);
 }
 
-let changed = false;
+function findKeytool() {
+  const exe = process.platform === "win32" ? "keytool.exe" : "keytool";
+  const candidates = [];
+  if (process.env.JAVA_HOME) {
+    candidates.push(join(process.env.JAVA_HOME, "bin", exe));
+  }
+  candidates.push("keytool");
+  if (process.platform === "win32") {
+    candidates.push("C:\\Program Files\\Android\\Android Studio\\jbr\\bin\\keytool.exe");
+    if (process.env.LOCALAPPDATA) {
+      candidates.push(
+        join(process.env.LOCALAPPDATA, "Programs", "Android Studio", "jbr", "bin", "keytool.exe"),
+      );
+    }
+  }
+  for (const bin of candidates) {
+    const check = spawnSync(bin, ["-help"], { stdio: "ignore" });
+    if (check.status === 0) {
+      return bin;
+    }
+  }
+  return null;
+}
+
+function ensureLocalReleaseKeystore() {
+  if (existsSync(ciKeystoreProps)) {
+    return false;
+  }
+  const keyDir = join(homedir(), ".fast-share");
+  const keystorePath = join(keyDir, "android-release.keystore");
+  const propsPath = join(keyDir, "android-release.properties");
+  if (existsSync(keystorePath) && existsSync(propsPath)) {
+    return false;
+  }
+  const keytool = findKeytool();
+  if (!keytool) {
+    console.warn(
+      "Note: `keytool` was not found (set JAVA_HOME to Android Studio's jbr to generate a dedicated release keystore).",
+    );
+    return false;
+  }
+  mkdirSync(keyDir, { recursive: true, mode: 0o700 });
+  if (!existsSync(keystorePath)) {
+    const password = randomBytes(16).toString("hex");
+    const alias = "fastshare";
+    const gen = spawnSync(
+      keytool,
+      [
+        "-genkeypair",
+        "-keystore",
+        keystorePath,
+        "-storepass",
+        password,
+        "-keypass",
+        password,
+        "-alias",
+        alias,
+        "-keyalg",
+        "RSA",
+        "-keysize",
+        "2048",
+        "-validity",
+        "10000",
+        "-dname",
+        "CN=Fast Share,O=Fast Share,C=VN",
+      ],
+      { stdio: "inherit" },
+    );
+    if (gen.status !== 0) {
+      console.warn("Warning: failed to generate ~/.fast-share/android-release.keystore.");
+      return false;
+    }
+    const normalizedPath = keystorePath.replace(/\\/g, "/");
+    writeFileSync(
+      propsPath,
+      `keyAlias=${alias}\npassword=${password}\nstoreFile=${normalizedPath}\n`,
+      { encoding: "utf8", mode: 0o600 },
+    );
+    console.log(`Generated persistent release keystore at ${keystorePath}`);
+    return true;
+  }
+  return false;
+}
+
+let changed = ensureLocalReleaseKeystore();
 
 const gradleText = readFileSync(gradle, "utf8");
 let nextGradle = gradleText;
@@ -74,6 +162,6 @@ if (existsSync(mainActivity)) {
 
 console.log(
   changed
-    ? "Attached Android signing, camera permission, and barcode keep rules."
+    ? "Attached Android release signing, camera permission, and barcode keep rules."
     : "Android sideload config already attached.",
 );

@@ -44,4 +44,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Phone: the image editor follows the new design. The top bar holds Done, undo/redo, Discard edits, add image and a round Send button, with no backgrounds behind the picture and the tools; Back asks through the same menu; Done opens a menu with Edit later, Discard all and Delete image; the tools (arrow, line, rectangle, circle, text, blur, eraser, colour) sit in one dock at the bottom; several images show as a thumbnail strip.
 - Phone to computer sends now use an end-to-end encrypted channel (Noise) tied to each device's own key. Existing pairings stop working: pair again. The typed 6-digit code is replaced by "Connect" on a nearby computer, with a code to compare on both screens. See `docs/e2e.md`.

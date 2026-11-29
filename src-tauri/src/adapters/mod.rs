@@ -14,7 +14,7 @@ pub mod shared_images;
 pub mod wifi;
 
 pub use cert::{fingerprint, load_or_create, write_private_bytes, HostCert};
-pub use fs_store::FsStore;
+pub use fs_store::{write_image_to_dir, FsStore};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use lan::is_mouse_button_down;
 pub use lan::{
@@ -24,5 +24,7 @@ pub use lan::{
 pub use mdns::{advertise, browse_hosts, DiscoveredHost};
 pub use os_clipboard::OsClipboard;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub use os_drag::{start_native_file_drag, warm_drag_thumbnail_async};
+pub use os_drag::{evict_drag_thumbnail, start_native_file_drag, warm_drag_thumbnail_async};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use os_notifier::{focus_batch, take_last_notified_batch};
 pub use os_notifier::OsNotifier;

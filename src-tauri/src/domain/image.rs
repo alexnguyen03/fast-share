@@ -14,10 +14,16 @@ pub struct ValidImage {
     pub png: Vec<u8>,
     pub width: u32,
     pub height: u32,
-    pub rgba: Vec<u8>,
+    /// Retained only when the caller may copy this single-image batch to the OS clipboard.
+    pub rgba: Option<Vec<u8>>,
 }
 
+#[cfg(test)]
 pub fn validate_image(bytes: &[u8]) -> Result<ValidImage, HostError> {
+    validate_image_with_options(bytes, true)
+}
+
+pub fn validate_image_with_options(bytes: &[u8], keep_rgba: bool) -> Result<ValidImage, HostError> {
     if bytes.is_empty() {
         return Err(HostError::ImageUndecodable);
     }
@@ -31,7 +37,7 @@ pub fn validate_image(bytes: &[u8]) -> Result<ValidImage, HostError> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DIMENSION);
     limits.max_image_height = Some(MAX_DIMENSION);
-    limits.max_alloc = Some(64 * 1024 * 1024);
+    limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
     let image = reader.decode().map_err(|_| HostError::ImageUndecodable)?;
     let rgba_img = image.into_rgba8();
@@ -39,17 +45,27 @@ pub fn validate_image(bytes: &[u8]) -> Result<ValidImage, HostError> {
     let height = rgba_img.height();
     let rgba = rgba_img.into_raw();
 
+    let has_alpha = rgba.chunks_exact(4).any(|px| px[3] < 255);
     let mut png = Vec::with_capacity(bytes.len());
-    let encoder =
-        PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::NoFilter);
-    encoder
-        .write_image(&rgba, width, height, ColorType::Rgba8.into())
-        .map_err(|_| HostError::ImageUndecodable)?;
+    let encoder = PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Sub);
+    if has_alpha {
+        encoder
+            .write_image(&rgba, width, height, ColorType::Rgba8.into())
+            .map_err(|_| HostError::ImageUndecodable)?;
+    } else {
+        let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
+        for px in rgba.chunks_exact(4) {
+            rgb.extend_from_slice(&px[..3]);
+        }
+        encoder
+            .write_image(&rgb, width, height, ColorType::Rgb8.into())
+            .map_err(|_| HostError::ImageUndecodable)?;
+    }
 
     Ok(ValidImage {
         png,
         width,
         height,
-        rgba,
+        rgba: keep_rgba.then_some(rgba),
     })
 }

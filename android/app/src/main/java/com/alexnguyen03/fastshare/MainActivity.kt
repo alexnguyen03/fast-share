@@ -1,15 +1,17 @@
 package com.alexnguyen03.fastshare
 
 import android.Manifest
+import android.app.StatusBarManager
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
+import android.graphics.drawable.Icon
+import android.media.AudioAttributes
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
-import android.media.AudioAttributes
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -76,39 +78,74 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun setOverlayTheme(bgHex: String, primaryHex: String) {
       OverlayPrefs.saveTheme(this@MainActivity, bgHex, primaryHex)
-      mainHandler.post { FastShareOverlayService.instance?.refresh() }
+      mainHandler.post { FastShareCaptureService.instance?.refreshOverlay() }
     }
 
     @JavascriptInterface
-    fun getOverlayState(): String = JSONObject()
-      .put("enabled", OverlayPrefs.enabled(this@MainActivity))
-      .put("side", OverlayPrefs.side(this@MainActivity))
-      .put("openOnScreenshot", OverlayPrefs.openOnScreenshot(this@MainActivity))
-      .put("accessibility", FastShareOverlayService.isEnabled(this@MainActivity))
-      // Enabled in system settings is not the same as running: HyperOS can leave the service stopped.
-      .put("connected", FastShareOverlayService.instance != null)
-      .put("xiaomi", Build.MANUFACTURER.lowercase() in listOf("xiaomi", "redmi", "poco"))
-      .toString()
+    fun getOverlayState(): String {
+      val adbOn = runCatching {
+        Settings.Global.getInt(contentResolver, Settings.Global.ADB_ENABLED, 0) == 1
+      }.getOrDefault(false)
+      return JSONObject()
+        .put("enabled", OverlayPrefs.enabled(this@MainActivity))
+        .put("side", OverlayPrefs.side(this@MainActivity))
+        .put("openOnScreenshot", OverlayPrefs.openOnScreenshot(this@MainActivity))
+        .put("overlayPermission", Settings.canDrawOverlays(this@MainActivity))
+        .put("running", FastShareCaptureService.instance != null)
+        .put("canPinTile", Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+        .put("adbEnabled", adbOn)
+        .put("xiaomi", Build.MANUFACTURER.lowercase() in listOf("xiaomi", "redmi", "poco"))
+        .toString()
+    }
 
     @JavascriptInterface
     fun setOverlay(enabled: Boolean, side: String) {
       OverlayPrefs.save(this@MainActivity, enabled, side)
-      mainHandler.post { FastShareOverlayService.instance?.refresh() }
+      mainHandler.post { FastShareCaptureService.sync(this@MainActivity) }
     }
 
     @JavascriptInterface
     fun setOpenOnScreenshot(open: Boolean) {
       OverlayPrefs.saveOpenOnScreenshot(this@MainActivity, open)
+      mainHandler.post { FastShareCaptureService.sync(this@MainActivity) }
     }
 
     @JavascriptInterface
-    fun openAccessibilitySettings() {
-      startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    fun openOverlaySettings() {
+      val intent = Intent(
+        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+        Uri.parse("package:$packageName"),
+      )
+      try {
+        startActivity(intent)
+      } catch (_: Exception) {
+        openAppInfo()
+      }
     }
 
-    // Xiaomi/HyperOS: without Autostart the system cannot rebind the service after the app is swiped away.
-    // The haptics plugin's pattern is two 40 ms pulses at amplitude 50-60 of 255, with no usage set:
-    // too faint to feel and dropped in silent mode on some phones. Use a firm pattern marked as touch feedback.
+    @JavascriptInterface
+    fun requestQuickTile() {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+      mainHandler.post {
+        val statusBar = getSystemService(StatusBarManager::class.java) ?: return@post
+        statusBar.requestAddTileService(
+          ComponentName(this@MainActivity, FastShareTileService::class.java),
+          getString(R.string.tile_capture),
+          Icon.createWithResource(this@MainActivity, R.drawable.ic_camera),
+          mainExecutor,
+        ) {}
+      }
+    }
+
+    @JavascriptInterface
+    fun openDeveloperSettings() {
+      try {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+      } catch (_: Exception) {
+        runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+      }
+    }
+
     @JavascriptInterface
     fun vibrateSuccess() {
       val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -196,7 +233,7 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface
     fun openAppInfo() {
       startActivity(
-        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
       )
     }
   }
@@ -205,14 +242,15 @@ class MainActivity : TauriActivity() {
     super.onResume()
     currentInstance = this
     isForeground = true
-    FastShareOverlayService.instance?.onAppForeground(true)
+    FastShareCaptureService.sync(this)
+    FastShareCaptureService.instance?.onAppForeground(true)
     if (externalInboxReady || hasManifest(dataDir)) {
       externalInboxReady = false
       mainHandler.postDelayed({
         if (hasManifest(dataDir)) {
           webViewRef?.evaluateJavascript(
             "window.dispatchEvent(new CustomEvent('fast-share-inbox'))",
-            null
+            null,
           )
         }
       }, 100)
@@ -221,13 +259,13 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     isForeground = false
-    FastShareOverlayService.instance?.onAppForeground(false)
+    FastShareCaptureService.instance?.onAppForeground(false)
     super.onPause()
   }
 
   override fun onStop() {
     isForeground = false
-    FastShareOverlayService.instance?.onAppForeground(false)
+    FastShareCaptureService.instance?.onAppForeground(false)
     super.onStop()
   }
 
@@ -240,7 +278,7 @@ class MainActivity : TauriActivity() {
       mainHandler.postDelayed({
         webViewRef?.evaluateJavascript(
           "window.dispatchEvent(new CustomEvent('fast-share-clipboard'))",
-          null
+          null,
         )
       }, 300)
       return
@@ -251,7 +289,7 @@ class MainActivity : TauriActivity() {
         if (hasManifest(dataDir)) {
           webViewRef?.evaluateJavascript(
             "window.dispatchEvent(new CustomEvent('fast-share-inbox'))",
-            null
+            null,
           )
         }
       }, 100)
@@ -271,6 +309,8 @@ class MainActivity : TauriActivity() {
   override fun onDestroy() {
     if (currentInstance === this) {
       currentInstance = null
+      isForeground = false
+      FastShareCaptureService.instance?.onAppForeground(false)
     }
     ioExecutor.shutdownNow()
     super.onDestroy()
@@ -298,15 +338,7 @@ class MainActivity : TauriActivity() {
     if (needed.isNotEmpty()) {
       ActivityCompat.requestPermissions(this, needed.toTypedArray(), 1001)
     }
-    try {
-      val svcIntent = Intent(this, FastShareCaptureService::class.java)
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        startForegroundService(svcIntent)
-      } else {
-        startService(svcIntent)
-      }
-    } catch (_: Exception) {
-    }
+    FastShareCaptureService.sync(this)
   }
 
   private fun handleShareIntent(intent: Intent?) {
@@ -333,16 +365,7 @@ class MainActivity : TauriActivity() {
   }
 
   private fun writeUrisToInbox(uris: List<Uri>): Boolean {
-    val bitmaps = uris.mapNotNull { uri ->
-      try {
-        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-      } catch (_: Exception) {
-        null
-      }
-    }
-    val ok = Inbox.write(dataDir, bitmaps)
-    bitmaps.forEach { it.recycle() }
-    return ok
+    return Inbox.writeUris(this, dataDir, uris)
   }
 
   companion object {
@@ -366,7 +389,7 @@ class MainActivity : TauriActivity() {
         if (hasManifest(dataDir)) {
           act.webViewRef?.evaluateJavascript(
             "window.dispatchEvent(new CustomEvent('fast-share-inbox'))",
-            null
+            null,
           )
         }
       }, 80)

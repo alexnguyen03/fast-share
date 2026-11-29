@@ -36,9 +36,13 @@ pub fn text_notification_body(phone_name: &str, copied: bool) -> String {
     }
 }
 
-pub fn notification_body(phone_name: &str, count: usize) -> String {
+pub fn notification_body(phone_name: &str, count: usize, copied: bool) -> String {
     if count == 1 {
-        format!("1 image from {phone_name}. Copied, ready to paste.")
+        if copied {
+            format!("1 image from {phone_name}. Copied, ready to paste.")
+        } else {
+            format!("1 image from {phone_name}.")
+        }
     } else {
         format!("{count} images from {phone_name}.")
     }
