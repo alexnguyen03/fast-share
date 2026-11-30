@@ -267,7 +267,13 @@ export function PhoneDevicesScreen({
     }
     try {
       const scanner = await import("@tauri-apps/plugin-barcode-scanner");
-      cancelScanRef.current = () => scanner.cancel();
+      cancelScanRef.current = async () => {
+        if (window.__FAST_SHARE_ANDROID__?.cancelQrScan) {
+          window.__FAST_SHARE_ANDROID__.cancelQrScan();
+          return;
+        }
+        await scanner.cancel();
+      };
       let permission = "prompt";
       try {
         permission = await scanner.checkPermissions();

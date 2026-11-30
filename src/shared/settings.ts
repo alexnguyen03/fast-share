@@ -96,6 +96,7 @@ declare global {
       takeClipboardRequest(): boolean;
       wifiName?(): string;
       requestLocationForWifi?(): void;
+      cancelQrScan?(): void;
     };
   }
 }

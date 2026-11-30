@@ -3,6 +3,7 @@ import { Settings as SettingsIcon, Smartphone } from "lucide-react";
 import { api, type WindowPrefs } from "../shared/commands";
 import { t, useLocale } from "../shared/locales";
 import { cn } from "../shared/lib/utils";
+import { OnboardingAndTour } from "../shared/onboarding";
 import { Badge } from "../shared/ui/badge";
 import { Button } from "../shared/ui/button";
 import { Card } from "../shared/ui/card";
@@ -336,6 +337,16 @@ export function DesktopFrame({
           )}
         >
           {children}
+          <OnboardingAndTour
+            surface="desktop"
+            onTourStepChange={(step) => {
+              const views: DesktopView[] = ["history", "devices", "settings"];
+              const target = views[step];
+              if (target && target !== active) {
+                navigateDesktop(target);
+              }
+            }}
+          />
           <Toaster />
         </Card>
       )}

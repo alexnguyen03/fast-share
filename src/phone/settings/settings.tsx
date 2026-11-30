@@ -1,7 +1,9 @@
 import * as React from "react";
-import { ChevronLeft, Moon, Sun } from "lucide-react";
+import { ChevronLeft, Compass, Moon, Sun } from "lucide-react";
 import { api } from "../../shared/commands";
 import { buildLabel } from "../../shared/build-info";
+import { FeedbackDialogButton } from "../../shared/feedback";
+import { startOnboarding } from "../../shared/onboarding";
 import {
   normalizeLocale,
   setLocale,
@@ -256,6 +258,21 @@ export function PhoneSettingsScreen({
         </SettingsGroup>
 
         <QuickCaptureCard />
+
+        <SettingsGroup label={en.feedbackTitle}>
+          <p className="m-0 text-xs text-muted-foreground">{en.feedbackHint}</p>
+          <FeedbackDialogButton surface="phone" />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="w-full"
+            onClick={() => startOnboarding()}
+          >
+            <Compass className="h-4 w-4" />
+            <span>{en.replayTour}</span>
+          </Button>
+        </SettingsGroup>
 
         <SettingsGroup label={en.appInfo} className="mt-auto">
           <div className="flex items-center justify-between text-sm">

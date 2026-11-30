@@ -1,7 +1,9 @@
 import * as React from "react";
-import { ChevronLeft, Moon, Sun } from "lucide-react";
+import { ChevronLeft, Compass, Moon, Sun } from "lucide-react";
 import { api, type RelayView } from "../../shared/commands";
 import { buildLabel } from "../../shared/build-info";
+import { FeedbackDialogButton } from "../../shared/feedback";
+import { startOnboarding } from "../../shared/onboarding";
 import {
   normalizeLocale,
   setLocale,
@@ -439,6 +441,22 @@ function DesktopSettingsScreen({
         {statusText ? (
           <p className="text-sm text-destructive">{statusText}</p>
         ) : null}
+
+        <Card className="flex flex-col gap-2 bg-muted p-3">
+          <span className="text-sm font-medium text-foreground">{en.feedbackTitle}</span>
+          <p className="m-0 text-xs text-muted-foreground">{en.feedbackHint}</p>
+          <FeedbackDialogButton surface="desktop" />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="w-full"
+            onClick={() => startOnboarding()}
+          >
+            <Compass className="h-4 w-4" />
+            <span>{en.replayTour}</span>
+          </Button>
+        </Card>
 
         <Card className="mt-auto flex flex-col gap-1.5 bg-muted p-3">
           <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">

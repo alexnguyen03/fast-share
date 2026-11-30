@@ -1620,11 +1620,61 @@ fn app_group_dir() -> Option<std::path::PathBuf> {
     crate::adapters::shared_images::ios_app_group(APP_GROUP)
 }
 
+#[derive(Debug, serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AnonymousFeedbackPayload {
+    category: String,
+    title: String,
+    body: String,
+    app_version: String,
+    build: String,
+    platform: String,
+    locale: String,
+}
+
+#[tauri::command]
+async fn submit_anonymous_feedback(
+    endpoint: String,
+    payload: AnonymousFeedbackPayload,
+) -> Result<(), String> {
+    if !endpoint.starts_with("https://") || !endpoint.ends_with("/feedback") {
+        return Err("invalid feedback endpoint".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let res = client
+        .post(&endpoint)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        let status = res.status().as_u16();
+        return Err(format!("feedback server returned HTTP {status}"));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_feedback_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    const ALLOWED_PREFIX: &str = "https://github.com/alexnguyen03/fast-share/issues/new";
+    if !url.starts_with(ALLOWED_PREFIX) {
+        return Err("unsupported feedback url".to_string());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
 pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         surface,
         wifi_name,
         read_phone_clipboard,
+        open_feedback_url,
+        submit_anonymous_feedback,
         request_wifi_permission,
         start_drag,
         get_window_prefs,

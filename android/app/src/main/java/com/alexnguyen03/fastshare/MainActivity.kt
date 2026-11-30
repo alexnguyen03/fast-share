@@ -236,6 +236,40 @@ class MainActivity : TauriActivity() {
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
       )
     }
+
+    // tauri-plugin-barcode-scanner's @Command cancel() mutates webView.background on a worker thread
+    // (crashing with CalledFromWrongThreadException) and nulls savedInvoke before rejecting it.
+    // Running destroy() on the UI thread and rejecting savedInvoke fixes both bugs cleanly.
+    @JavascriptInterface
+    fun cancelQrScan() {
+      mainHandler.post {
+        cancelActiveQrScanOnUiThread()
+      }
+    }
+  }
+
+  private fun cancelActiveQrScanOnUiThread(): Boolean {
+    return runCatching {
+      val pmClass = Class.forName("app.tauri.plugin.PluginManager")
+      val pmInstance = pmClass.getField("INSTANCE").get(null)
+      val pluginsField = pmClass.getDeclaredField("plugins").apply { isAccessible = true }
+      val plugins = pluginsField.get(pmInstance) as? Map<*, *> ?: return false
+      val handle = plugins.values.firstOrNull { value ->
+        val instField = value?.javaClass?.getDeclaredField("instance")?.apply { isAccessible = true }
+        instField?.get(value)?.javaClass?.name == "app.tauri.barcodescanner.BarcodeScannerPlugin"
+      } ?: return false
+      val instField = handle.javaClass.getDeclaredField("instance").apply { isAccessible = true }
+      val plugin = instField.get(handle) ?: return false
+      val savedInvokeField = plugin.javaClass.getDeclaredField("savedInvoke").apply { isAccessible = true }
+      val savedInvoke = savedInvokeField.get(plugin)
+      val destroyMethod = plugin.javaClass.getDeclaredMethod("destroy").apply { isAccessible = true }
+      destroyMethod.invoke(plugin)
+      if (savedInvoke != null) {
+        val rejectMethod = savedInvoke.javaClass.getMethod("reject", String::class.java)
+        rejectMethod.invoke(savedInvoke, "cancelled")
+      }
+      true
+    }.getOrDefault(false)
   }
 
   override fun onResume() {

@@ -783,6 +783,40 @@ export const api = {
     return invoke("send_text", { pcId, batchId, text });
   },
 
+  openFeedbackUrl(url: string): Promise<void> {
+    if (!inTauri()) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return Promise.resolve();
+    }
+    return invoke("open_feedback_url", { url });
+  },
+
+  async submitAnonymousFeedback(
+    endpoint: string,
+    payload: {
+      category: "bug" | "idea";
+      title: string;
+      body: string;
+      appVersion: string;
+      build: string;
+      platform: string;
+      locale: string;
+    },
+  ): Promise<void> {
+    if (!inTauri()) {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      return;
+    }
+    await invoke("submit_anonymous_feedback", { endpoint, payload });
+  },
+
   onHistoryFocus(refresh: (batchId?: string) => void): () => void {
     return subscribe(async () => {
       const { listen } = await import("@tauri-apps/api/event");
