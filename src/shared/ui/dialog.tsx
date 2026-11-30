@@ -14,6 +14,7 @@ const DialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Overlay
     ref={ref}
+    onTouchMove={(event) => event.preventDefault()}
     className={cn(
       "fixed inset-0 z-50 touch-none overscroll-none bg-black/75 backdrop-blur-[2px]",
       className,
