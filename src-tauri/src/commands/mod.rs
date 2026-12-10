@@ -9,8 +9,8 @@ use tauri_plugin_opener::OpenerExt;
 use crate::adapters::keys::{decode_public_key, KeyPair};
 use crate::adapters::phone_client::{self, remembered_qr};
 use crate::domain::{
-    parse_qr, validate_text, BatchId, DeviceId, DeviceTrust, HostError, ImageId, PcId, QrPayload,
-    TextId, MAX_IMAGE_BYTES,
+    parse_qr, validate_text, BatchId, DeliveryReceipt, DeviceId, DeviceTrust, HostError, ImageId,
+    PcId, QrPayload, TextId, MAX_IMAGE_BYTES,
 };
 use crate::ports::{Clipboard, Store};
 use crate::runtime::{DockEdge, SharedHost, WindowPrefs};
@@ -1501,7 +1501,7 @@ pub(crate) async fn send_batch(
     pc_id: String,
     batch_id: String,
     images: Vec<String>,
-) -> Result<(), String> {
+) -> Result<DeliveryReceipt, String> {
     if images.is_empty() {
         return Err(HostError::ImageUndecodable.to_string());
     }
@@ -1535,7 +1535,7 @@ pub(crate) async fn send_text(
     pc_id: String,
     batch_id: String,
     text: String,
-) -> Result<(), String> {
+) -> Result<DeliveryReceipt, String> {
     validate_text(&text).map_err(text_err)?;
     let parsed_batch_id = BatchId::parse(batch_id).map_err(text_err)?;
     let id = PcId::parse(pc_id).map_err(text_err)?;
@@ -1548,10 +1548,14 @@ pub(crate) async fn send_text(
 
 /// Looks up the paired computer and runs `send`. On a network failure it re-browses mDNS once
 /// (the computer's IP may have changed) and retries with the updated address.
-async fn deliver_to_pc<F, Fut>(state: &SharedHost, id: &PcId, send: F) -> Result<(), String>
+async fn deliver_to_pc<F, Fut>(
+    state: &SharedHost,
+    id: &PcId,
+    send: F,
+) -> Result<DeliveryReceipt, String>
 where
     F: Fn(QrPayload, KeyPair, String) -> Fut,
-    Fut: std::future::Future<Output = Result<(), HostError>>,
+    Fut: std::future::Future<Output = Result<DeliveryReceipt, HostError>>,
 {
     let (keys, name, qr) = {
         let host = state.lock().map_err(text_err)?;
@@ -1565,7 +1569,7 @@ where
     };
 
     match send(qr, keys.clone(), name.clone()).await {
-        Ok(()) => Ok(()),
+        Ok(receipt) => Ok(receipt),
         Err(
             first_err @ (HostError::Unreachable
             | HostError::NoServer { .. }

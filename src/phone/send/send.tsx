@@ -5,7 +5,7 @@ import {
   Loader2,
   X,
 } from "lucide-react";
-import { api, type Destination } from "../../shared/commands";
+import { api, type DeliveryReceipt, type Destination } from "../../shared/commands";
 import { setLocale, t, useLocale } from "../../shared/locales";
 import { localizeError } from "../../shared/locales/errors";
 import { applyTheme } from "../../shared/settings";
@@ -37,17 +37,20 @@ import { pickTargets } from "./target-picker";
 let inboxBound = false;
 let takingInbox = false;
 
-/** Sends to each computer in turn; resolves with the names that failed, with their errors. */
+type ConfirmedDelivery = { pc: Destination; receipt: DeliveryReceipt };
+type UnconfirmedDelivery = { pc: Destination; error: string };
+
+/** Sends to each computer in turn, keeping its own delivery result. */
 async function sendToEach(
   pcs: Destination[],
-  send: (pc: Destination) => Promise<void>,
-): Promise<{ ok: Destination[]; failed: { pc: Destination; error: string }[] }> {
-  const ok: Destination[] = [];
-  const failed: { pc: Destination; error: string }[] = [];
+  send: (pc: Destination) => Promise<DeliveryReceipt>,
+): Promise<{ ok: ConfirmedDelivery[]; failed: UnconfirmedDelivery[] }> {
+  const ok: ConfirmedDelivery[] = [];
+  const failed: UnconfirmedDelivery[] = [];
   for (const pc of pcs) {
     try {
-      await send(pc);
-      ok.push(pc);
+      const receipt = await send(pc);
+      ok.push({ pc, receipt });
     } catch (error) {
       failed.push({ pc, error: errorText(error) });
     }
@@ -55,8 +58,26 @@ async function sendToEach(
   return { ok, failed };
 }
 
-function joinNames(pcs: Destination[]): string {
-  return pcs.map((pc) => pc.name).join(", ");
+function confirmedMessage(deliveries: ConfirmedDelivery[]): string {
+  const en = t();
+  const messages = { copied: en.deliveryCopied, stored: en.deliveryStored, received: en.deliveryReceived };
+  const statuses = ["copied", "stored", "received"] as const;
+  return statuses
+    .flatMap((status) => {
+      const names = deliveries.filter(({ receipt }) => receipt === status).map(({ pc }) => pc.name);
+      return names.length ? [messages[status](names.join(", "))] : [];
+    })
+    .join(" · ");
+}
+
+function unconfirmedMessage(failed: UnconfirmedDelivery[]): string {
+  const en = t();
+  return failed
+    .map(({ pc, error }) => {
+      const message = en.deliveryUnconfirmed(pc.name);
+      return error ? message + " · " + localizeError(error) : message;
+    })
+    .join(" · ");
 }
 
 /**
@@ -229,7 +250,7 @@ function PhoneSendScreen({
     const { ok, failed } = await sendToEach(targets, (pc) => api.sendText(pc.pcId, batchId, text));
     setClipSending(false);
     if (ok.length > 0) {
-      showToast(t().textSent(joinNames(ok)));
+      showToast(confirmedMessage(ok));
       buzzIfEnabled();
     }
     if (failed.length === 0) {
@@ -237,11 +258,7 @@ function PhoneSendScreen({
       setClip(null);
       return;
     }
-    setClipError(
-      failed.length === 1 && failed[0].error
-        ? localizeError(failed[0].error)
-        : t().didNotReceiveText(joinNames(failed.map((item) => item.pc))),
-    );
+    setClipError(unconfirmedMessage(failed));
   };
 
   return (
@@ -605,17 +622,12 @@ function openEditor(root: HTMLElement, drafts: Draft[]): void {
         buzzIfEnabled();
       }
       if (failed.length > 0) {
-        const message =
-          failed.length === 1 && failed[0].error
-            ? localizeError(failed[0].error)
-            : t().didNotReceive(joinNames(failed.map((item) => item.pc)));
+        const message = [confirmedMessage(ok), unconfirmedMessage(failed)].filter(Boolean).join(" · ");
         note(message);
         throw new Error(message);
       }
       keepDrafts([]);
-      const names = joinNames(ok);
-      const sentMsg =
-        images.length === 1 ? `${t().sentTo(names)} · ${t().pasteReady}` : t().sentTo(names);
+      const sentMsg = confirmedMessage(ok);
       note(sentMsg);
       showToast(sentMsg);
       void mountPhone(root, "send");

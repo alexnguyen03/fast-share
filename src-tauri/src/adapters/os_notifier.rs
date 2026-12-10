@@ -49,7 +49,7 @@ impl Notifier for OsNotifier {
     fn notify(&self, batch_id: &BatchId, title: &str, body: &str) -> Result<(), HostError> {
         use tauri_plugin_notification::NotificationExt;
         remember_batch(batch_id.as_str());
-        self.app
+        let result = self.app
             .notification()
             .builder()
             .id(notification_id(batch_id))
@@ -57,9 +57,9 @@ impl Notifier for OsNotifier {
             .body(body)
             .extra("batchId", batch_id.as_str())
             .show()
-            .map_err(|error| HostError::Storage(error.to_string()))?;
+            .map_err(|error| HostError::Storage(error.to_string()));
         let _ = self.app.emit("history-updated", batch_id.as_str());
-        Ok(())
+        result
     }
 }
 

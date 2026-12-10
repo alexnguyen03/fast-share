@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 
 use super::ingest_batch::{is_stored, trusted_phone};
 use crate::domain::{
-    text_notification_body, validate_text, BatchId, DeviceId, HostError, TextId,
+    text_notification_body, validate_text, BatchId, DeliveryReceipt, DeviceId, HostError, TextId,
 };
 use crate::ports::{Clipboard, HistoryBatch, Notifier, Store, TextRecord};
 
@@ -15,11 +15,11 @@ pub fn ingest_text(
     batch_id: BatchId,
     text: &str,
     now: DateTime<Utc>,
-) -> Result<(), HostError> {
+) -> Result<DeliveryReceipt, HostError> {
     let phone = trusted_phone(store, device_id)?;
     validate_text(text)?;
     if is_stored(store, device_id, &batch_id)? {
-        return Ok(());
+        return Ok(DeliveryReceipt::Received);
     }
     store.insert_batch(HistoryBatch {
         id: batch_id.clone(),
@@ -39,10 +39,14 @@ pub fn ingest_text(
     let auto_copy = settings.auto_copy_to_clipboard;
     let locale = settings.locale;
     let copied = auto_copy && clipboard.write_text(text).is_ok();
-    notifier.notify(
+    let _ = notifier.notify(
         &batch_id,
         "TossIt",
         &text_notification_body(&phone.name, copied, &locale),
-    )?;
-    Ok(())
+    );
+    Ok(if copied {
+        DeliveryReceipt::Copied
+    } else {
+        DeliveryReceipt::Stored
+    })
 }

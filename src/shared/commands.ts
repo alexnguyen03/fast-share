@@ -64,6 +64,8 @@ export type HistoryBatch = {
   texts: HistoryText[];
 };
 
+export type DeliveryReceipt = "received" | "stored" | "copied";
+
 export type Destination = {
   pcId: string;
   name: string;
@@ -763,22 +765,22 @@ export const api = {
     return invoke("forget_pc", { pcId });
   },
 
-  sendBatch(pcId: string, batchId: string, images: string[]): Promise<void> {
+  sendBatch(pcId: string, batchId: string, images: string[]): Promise<DeliveryReceipt> {
     if (!inTauri()) {
       if (!preview.destinations.some((pc) => pc.pcId === pcId && pc.online)) {
         return Promise.reject(new Error(t().offline));
       }
-      return Promise.resolve();
+      return Promise.resolve("received");
     }
     return invoke("send_batch", { pcId, batchId, images });
   },
 
-  sendText(pcId: string, batchId: string, text: string): Promise<void> {
+  sendText(pcId: string, batchId: string, text: string): Promise<DeliveryReceipt> {
     if (!inTauri()) {
       if (!preview.destinations.some((pc) => pc.pcId === pcId && pc.online)) {
         return Promise.reject(new Error(t().offline));
       }
-      return Promise.resolve();
+      return Promise.resolve("received");
     }
     return invoke("send_text", { pcId, batchId, text });
   },

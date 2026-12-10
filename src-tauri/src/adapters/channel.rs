@@ -205,6 +205,7 @@ mod tests {
 
     fn hello() -> Hello {
         Hello {
+            delivery_receipt: false,
             pairing_token: Some("tok".into()),
             pair: true,
             name: "Phone".into(),

@@ -14,6 +14,16 @@ pub struct Hello {
     /// refused at once instead of starting a pairing request.
     pub pair: bool,
     pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub delivery_receipt: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeliveryReceipt {
+    Received,
+    Stored,
+    Copied,
 }
 
 /// One application message. A blob (image or text) is `Item`/`BeginText` followed by `Chunk`s.
@@ -34,6 +44,7 @@ pub enum Msg {
     Chunk(#[serde(with = "serde_bytes")] Vec<u8>),
     End,
     Ack,
+    DeliveryReceipt(DeliveryReceipt),
     Error {
         code: String,
     },
@@ -41,4 +52,35 @@ pub enum Msg {
     /// After pairing: the relay this computer is reachable through.
     Relay(RelayInfo),
     Rejected,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+    struct LegacyHello {
+        pairing_token: Option<String>,
+        pair: bool,
+        name: String,
+    }
+
+    #[test]
+    fn delivery_receipt_hello_remains_compatible_with_legacy_peers() {
+        let legacy = LegacyHello {
+            pairing_token: None,
+            pair: false,
+            name: "Phone".into(),
+        };
+        let mut bytes = Vec::new();
+        ciborium::ser::into_writer(&legacy, &mut bytes).unwrap();
+        let mut hello: Hello = ciborium::de::from_reader(bytes.as_slice()).unwrap();
+        assert!(!hello.delivery_receipt);
+
+        hello.delivery_receipt = true;
+        bytes.clear();
+        ciborium::ser::into_writer(&hello, &mut bytes).unwrap();
+        let decoded: LegacyHello = ciborium::de::from_reader(bytes.as_slice()).unwrap();
+        assert_eq!(decoded, legacy);
+    }
 }

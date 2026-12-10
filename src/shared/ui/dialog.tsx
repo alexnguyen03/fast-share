@@ -14,7 +14,6 @@ const DialogOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Overlay
     ref={ref}
-    onTouchMove={(event) => event.preventDefault()}
     className={cn(
       "fixed inset-0 z-50 touch-none overscroll-none bg-black/75 backdrop-blur-[2px]",
       className,
@@ -28,19 +27,7 @@ const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
 >(({ className, children, ...props }, ref) => {
-  React.useEffect(() => {
-    const locked: Array<{ el: HTMLElement; prev: string }> = [];
-    for (const el of document.querySelectorAll<HTMLElement>(".overflow-y-auto")) {
-      locked.push({ el, prev: el.style.overflowY });
-      el.style.overflowY = "hidden";
-    }
-    return () => {
-      for (const { el, prev } of locked) {
-        el.style.overflowY = prev;
-      }
-    };
-  }, []);
-
+  // Radix locks background scrolling only while the modal is mounted.
   return (
     <DialogPortal>
       <DialogOverlay />

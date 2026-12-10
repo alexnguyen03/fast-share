@@ -17,8 +17,8 @@ use crate::adapters::keys::{load_or_create_keys, KeyPair};
 use crate::adapters::phone_client::open_relay;
 use crate::adapters::{lan_ipv4, write_image_to_dir, FsStore, HostCert, OsClipboard, OsNotifier};
 use crate::domain::{
-    mailbox_for, BatchId, DeviceId, DeviceTrust, Hello, HostError, ImageId, Msg, PcId, QrPayload,
-    RelayInfo, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
+    mailbox_for, BatchId, DeliveryReceipt, DeviceId, DeviceTrust, Hello, HostError, ImageId, Msg,
+    PcId, QrPayload, RelayInfo, MAX_IMAGE_BYTES, MAX_TEXT_BYTES,
 };
 use crate::ports::{Clock, ImageRecord, Store, SystemClock};
 use crate::use_cases::{
@@ -472,7 +472,15 @@ async fn serve_frames<F: Frames>(shared: SharedHost, mut frames: F, peer: IpAddr
         }
     }
     while let Ok(Some(first)) = session.recv(&mut frames).await {
-        let result = handle_message(&shared, &mut session, &mut frames, &device_id, first).await;
+        let result = handle_message(
+            &shared,
+            &mut session,
+            &mut frames,
+            &device_id,
+            first,
+            hello.delivery_receipt,
+        )
+        .await;
         if let Err(error) = result {
             let code = error_code(&error).to_string();
             let _ = session.send(&mut frames, &Msg::Error { code }).await;
@@ -587,8 +595,9 @@ async fn handle_message<F: Frames>(
     frames: &mut F,
     device_id: &DeviceId,
     first: Msg,
+    detailed_ack: bool,
 ) -> Result<(), HostError> {
-    match first {
+    let receipt = match first {
         Msg::BeginImages { batch_id, count } => {
             receive_images(shared, session, frames, device_id, &batch_id, count as usize).await?
         }
@@ -596,8 +605,13 @@ async fn handle_message<F: Frames>(
             receive_text(shared, session, frames, device_id, &batch_id, size as usize).await?
         }
         _ => return Err(HostError::Channel("unexpected message".into())),
-    }
-    session.send(frames, &Msg::Ack).await
+    };
+    let ack = if detailed_ack {
+        Msg::DeliveryReceipt(receipt)
+    } else {
+        Msg::Ack
+    };
+    session.send(frames, &ack).await
 }
 
 fn storage_error(error: impl std::fmt::Display) -> HostError {
@@ -618,7 +632,7 @@ async fn receive_images<F: Frames>(
     device_id: &DeviceId,
     batch_id: &str,
     count: usize,
-) -> Result<(), HostError> {
+) -> Result<DeliveryReceipt, HostError> {
     let batch_id = BatchId::parse(batch_id)?;
     let (already_stored, images_dir) = {
         let host = shared.lock()?;
@@ -638,7 +652,7 @@ async fn receive_images<F: Frames>(
     }
     expect_end(session, frames).await?;
     if already_stored {
-        return Ok(());
+        return Ok(DeliveryReceipt::Received);
     }
     // Decode, re-encode, and flush PNG files to disk off the async runtime without holding the host mutex.
     let (validated, records) = tokio::task::spawn_blocking(move || -> Result<_, HostError> {
@@ -672,7 +686,7 @@ async fn receive_images<F: Frames>(
             for record in &records {
                 let _ = host.store.remove_image_file(&record.file_name);
             }
-            return Ok(());
+            return Ok(DeliveryReceipt::Received);
         }
         Err(err) => {
             for record in &records {
@@ -702,7 +716,7 @@ async fn receive_text<F: Frames>(
     device_id: &DeviceId,
     batch_id: &str,
     size: usize,
-) -> Result<(), HostError> {
+) -> Result<DeliveryReceipt, HostError> {
     let batch_id = BatchId::parse(batch_id)?;
     if size > MAX_TEXT_BYTES {
         return Err(HostError::TextTooLarge);
@@ -1115,15 +1129,16 @@ mod tests {
     use crate::adapters::channel::handshake_responder;
     use crate::adapters::keys::KeyPair;
     use crate::adapters::phone_client::{remembered_qr, send_batch};
-    use crate::domain::{BatchId, HostError, Msg, PcId};
+    use crate::domain::{BatchId, DeliveryReceipt, HostError, Msg, PcId};
 
     /// What a desktop does with one batch, without the app around it.
     async fn stub_receive<F: crate::adapters::channel::Frames>(
         mut frames: F,
         desktop: KeyPair,
         received: Arc<Mutex<Vec<Vec<u8>>>>,
+        ack: Msg,
     ) {
-        let (established, _hello) = handshake_responder(&mut frames, &desktop).await.unwrap();
+        let (established, hello) = handshake_responder(&mut frames, &desktop).await.unwrap();
         let mut session = established.session;
         let Some(Msg::BeginImages { count, .. }) = session.recv(&mut frames).await.unwrap() else {
             panic!("expected a batch");
@@ -1136,7 +1151,8 @@ mod tests {
             received.lock().unwrap().push(bytes);
         }
         assert_eq!(session.recv(&mut frames).await.unwrap(), Some(Msg::End));
-        session.send(&mut frames, &Msg::Ack).await.unwrap();
+        assert!(matches!(ack, Msg::Ack) || hello.delivery_receipt);
+        session.send(&mut frames, &ack).await.unwrap();
     }
 
     /// A TLS server with a stand-in handler that speaks the real channel, to prove the pieces
@@ -1165,7 +1181,7 @@ mod tests {
             get(move |ws: WebSocketUpgrade| {
                 let (desktop, received) = (desktop.clone(), received.clone());
                 async move {
-                    ws.on_upgrade(move |socket| stub_receive(AxumFrames(socket), desktop, received))
+                    ws.on_upgrade(move |socket| stub_receive(AxumFrames(socket), desktop, received, Msg::Ack))
                 }
             }),
         );
@@ -1189,9 +1205,10 @@ mod tests {
         let small = vec![9u8; 10];
 
         let dest = remembered_qr(&pc, "Test", "127.0.0.1", port, &fingerprint, &desktop.public_b64());
-        send_batch(&dest, &phone, "Phone", &BatchId::generate(), &[big.clone(), small.clone()])
+        let receipt = send_batch(&dest, &phone, "Phone", &BatchId::generate(), &[big.clone(), small.clone()])
             .await
             .unwrap();
+        assert_eq!(receipt, DeliveryReceipt::Received);
         assert_eq!(*received.lock().unwrap(), vec![big, small]);
 
         let wrong_pin = remembered_qr(&pc, "Test", "127.0.0.1", port, &"a".repeat(64), &desktop.public_b64());
@@ -1239,7 +1256,7 @@ mod tests {
                         (info.clone(), desktop.clone(), received.clone(), mailbox.clone());
                     tokio::spawn(async move {
                         let frames = open_relay(&info, &format!("/m/{mailbox}/s/{id}")).await.unwrap();
-                        stub_receive(frames, desktop, received).await;
+                        stub_receive(frames, desktop, received, Msg::DeliveryReceipt(DeliveryReceipt::Copied)).await;
                     });
                 }
             });
@@ -1254,9 +1271,10 @@ mod tests {
         dest.relay = Some(info.clone());
 
         let image = vec![5u8; 120_000];
-        send_batch(&dest, &phone, "Phone", &BatchId::generate(), std::slice::from_ref(&image))
+        let receipt = send_batch(&dest, &phone, "Phone", &BatchId::generate(), std::slice::from_ref(&image))
             .await
             .unwrap();
+        assert_eq!(receipt, DeliveryReceipt::Copied);
         assert_eq!(*received.lock().unwrap(), vec![image]);
 
         // A wrong relay token is reported as such, not as "computer unreachable".
