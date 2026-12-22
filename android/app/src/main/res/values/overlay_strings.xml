@@ -5,5 +5,7 @@
     <string name="panel_latest">Toss latest screenshot</string>
     <string name="panel_send_clipboard">Toss clipboard</string>
     <string name="panel_open_app">Open TossIt</string>
+    <string name="bubble_edit">Edit</string>
+    <string name="bubble_send">Toss it</string>
     <string name="tile_capture">TossIt</string>
 </resources>
