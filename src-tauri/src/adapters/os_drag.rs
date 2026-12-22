@@ -1,5 +1,5 @@
 use std::path::Path;
-#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 use std::path::PathBuf;
 #[cfg(target_os = "windows")]
 use std::{
@@ -30,7 +30,7 @@ fn thumbnail_cache() -> &'static Mutex<HashMap<PathBuf, Arc<DragThumbnail>>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-#[cfg(any(target_os = "windows", test))]
+#[cfg(target_os = "windows")]
 pub fn normalize_win32_path(path: &Path) -> PathBuf {
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let raw = canonical.to_string_lossy();
