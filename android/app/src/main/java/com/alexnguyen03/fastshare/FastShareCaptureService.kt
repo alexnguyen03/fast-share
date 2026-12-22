@@ -38,6 +38,7 @@ import android.util.Log
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -262,7 +263,7 @@ class FastShareCaptureService : Service() {
       bubble = ScreenshotBubble(
         this,
         onEdit = { openSendPanel(this, mainHandler) },
-        onSend = { openSendPanel(this, mainHandler) },
+        onSend = ::sendInboxNatively,
       ).also { it.show() }
     }
   }
@@ -270,6 +271,23 @@ class FastShareCaptureService : Service() {
   private fun dismissBubble() {
     bubble?.dismiss(animate = false)
     bubble = null
+  }
+
+  /** Bubble action: send without opening the app; falls back to the old open-app path on any failure. */
+  private fun sendInboxNatively() {
+    val exec = scheduler ?: run {
+      openSendPanel(this, mainHandler)
+      return
+    }
+    exec.execute {
+      val ok = runCatching { NativeBridge.sendInbox(dataDir.absolutePath, null) }
+        .getOrNull()
+        ?.let { runCatching { JSONObject(it).optBoolean("ok", false) }.getOrDefault(false) }
+        ?: false
+      if (!ok) {
+        mainHandler.post { openSendPanel(this, mainHandler) }
+      }
+    }
   }
 
   private fun stopIfIdle() {

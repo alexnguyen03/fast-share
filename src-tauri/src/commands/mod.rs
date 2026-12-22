@@ -1426,7 +1426,7 @@ fn parse_host_port(input: &str) -> Result<(String, u16), HostError> {
     Ok((trimmed.to_string(), 47654))
 }
 
-fn known_destination(pc: &crate::runtime::KnownPc) -> Option<QrPayload> {
+pub(crate) fn known_destination(pc: &crate::runtime::KnownPc) -> Option<QrPayload> {
     let key = pc.public_key.as_deref()?;
     let mut dest = remembered_qr(&pc.pc_id, &pc.name, &pc.host, pc.port, &pc.fingerprint, key);
     dest.relay = pc.relay.clone();
