@@ -1,14 +1,20 @@
+use std::path::Path;
+#[cfg(any(target_os = "windows", test))]
+use std::path::PathBuf;
+#[cfg(target_os = "windows")]
 use std::{
     collections::HashMap,
-    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
 
 use crate::domain::HostError;
 
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
 pub const MAX_DRAG_PREVIEW_PX: u32 = 96;
+#[cfg(any(target_os = "windows", test))]
 const CORNER_RADIUS_PX: f32 = 8.0;
 
+#[cfg(any(target_os = "windows", test))]
 #[derive(Clone)]
 pub struct DragThumbnail {
     pub width: u32,
@@ -18,11 +24,13 @@ pub struct DragThumbnail {
     pub bgra: Vec<u8>,
 }
 
+#[cfg(target_os = "windows")]
 fn thumbnail_cache() -> &'static Mutex<HashMap<PathBuf, Arc<DragThumbnail>>> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<DragThumbnail>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(any(target_os = "windows", test))]
 pub fn normalize_win32_path(path: &Path) -> PathBuf {
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let raw = canonical.to_string_lossy();
@@ -35,6 +43,7 @@ pub fn normalize_win32_path(path: &Path) -> PathBuf {
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn warm_drag_thumbnail_async(path: PathBuf) {
     let clean_path = normalize_win32_path(&path);
     if let Ok(cache) = thumbnail_cache().lock() {
@@ -50,13 +59,19 @@ pub fn warm_drag_thumbnail_async(path: PathBuf) {
 }
 
 pub fn evict_drag_thumbnail(path: &Path) {
-    let clean_path = normalize_win32_path(path);
-    if let Ok(mut cache) = thumbnail_cache().lock() {
-        cache.remove(&clean_path);
-        cache.remove(path);
+    #[cfg(target_os = "windows")]
+    {
+        let clean_path = normalize_win32_path(path);
+        if let Ok(mut cache) = thumbnail_cache().lock() {
+            cache.remove(&clean_path);
+            cache.remove(path);
+        }
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = path;
 }
 
+#[cfg(target_os = "windows")]
 pub fn build_drag_thumbnail(path: &Path) -> Result<Arc<DragThumbnail>, HostError> {
     let clean_path = normalize_win32_path(path);
     if let Ok(cache) = thumbnail_cache().lock() {
@@ -65,17 +80,10 @@ pub fn build_drag_thumbnail(path: &Path) -> Result<Arc<DragThumbnail>, HostError
         }
     }
 
-    #[cfg(target_os = "windows")]
     let thumb = win::decode_and_scale_wic(&clean_path).or_else(|_| {
         let img = image::open(&clean_path).map_err(|err| HostError::Storage(err.to_string()))?;
         Ok::<DragThumbnail, HostError>(thumbnail_from_image(&img, MAX_DRAG_PREVIEW_PX))
     })?;
-
-    #[cfg(not(target_os = "windows"))]
-    let thumb = {
-        let img = image::open(&clean_path).map_err(|err| HostError::Storage(err.to_string()))?;
-        thumbnail_from_image(&img, MAX_DRAG_PREVIEW_PX)
-    };
 
     let arc = Arc::new(thumb);
     if let Ok(mut cache) = thumbnail_cache().lock() {
@@ -84,6 +92,7 @@ pub fn build_drag_thumbnail(path: &Path) -> Result<Arc<DragThumbnail>, HostError
     Ok(arc)
 }
 
+#[cfg(any(target_os = "windows", test))]
 pub fn thumbnail_from_image(img: &image::DynamicImage, max_dim: u32) -> DragThumbnail {
     let resized = img
         .resize(max_dim, max_dim, image::imageops::FilterType::Nearest)
@@ -114,6 +123,7 @@ pub fn thumbnail_from_image(img: &image::DynamicImage, max_dim: u32) -> DragThum
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn is_outside_rounded_corner(x: u32, y: u32, width: u32, height: u32, radius: f32) -> bool {
     let r = radius.min((width as f32) / 2.0).min((height as f32) / 2.0);
     if r <= 0.0 {
@@ -440,7 +450,7 @@ pub fn start_native_file_drag(
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_win32_path, thumbnail_from_image, MAX_DRAG_PREVIEW_PX};
+    use super::{thumbnail_from_image, MAX_DRAG_PREVIEW_PX};
 
     #[test]
     fn large_image_is_scaled_down_and_cursor_offset_is_centered() {
@@ -457,6 +467,7 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn win32_shell_data_object_succeeds_for_canonicalized_file() {
+        use super::normalize_win32_path;
         let temp_dir = std::env::temp_dir();
         let file_path = temp_dir.join("fast_share_drag_test.png");
         let img = image::DynamicImage::new_rgba8(200, 100);

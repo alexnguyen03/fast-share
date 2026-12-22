@@ -24,7 +24,9 @@ pub use lan::{
 pub use mdns::{advertise, browse_hosts, DiscoveredHost};
 pub use os_clipboard::OsClipboard;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub use os_drag::{evict_drag_thumbnail, start_native_file_drag, warm_drag_thumbnail_async};
+pub use os_drag::{evict_drag_thumbnail, start_native_file_drag};
+#[cfg(target_os = "windows")]
+pub use os_drag::warm_drag_thumbnail_async;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use os_notifier::{focus_batch, take_last_notified_batch};
 pub use os_notifier::OsNotifier;
