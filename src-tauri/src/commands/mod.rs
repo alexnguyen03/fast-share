@@ -266,7 +266,12 @@ fn begin_window_dragging(window: &tauri::WebviewWindow) {
 
 const EXPANDED_W: f64 = 420.0;
 const EXPANDED_H: f64 = 680.0;
-const COLLAPSED_BOX: f64 = 160.0;
+/// Matches the collapsed pull tab in `src/desktop/frame.tsx`
+/// (`w-[34px] min-h-[138px]` on the side edges, rotated on the top/bottom edges).
+/// Keeping the window this small leaves no transparent area to capture clicks meant
+/// for the app underneath.
+const COLLAPSED_TAB_THICKNESS: f64 = 34.0;
+const COLLAPSED_TAB_LENGTH: f64 = 138.0;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const SNAP_THRESHOLD_PX: i32 = 40;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -695,6 +700,16 @@ pub(crate) fn handle_window_moved(window: &tauri::WebviewWindow, shared: &Shared
     }
 }
 
+fn dock_window_logical_size(edge: DockEdge, expanded: bool) -> (f64, f64) {
+    if expanded {
+        return (EXPANDED_W, EXPANDED_H);
+    }
+    match edge {
+        DockEdge::Left | DockEdge::Right => (COLLAPSED_TAB_THICKNESS, COLLAPSED_TAB_LENGTH),
+        DockEdge::Top | DockEdge::Bottom => (COLLAPSED_TAB_LENGTH, COLLAPSED_TAB_THICKNESS),
+    }
+}
+
 fn apply_dock_geometry(
     window: &tauri::WebviewWindow,
     edge: DockEdge,
@@ -712,11 +727,7 @@ fn apply_dock_geometry(
     let mon_right = work.position.x + work.size.width as i32;
     let mon_bottom = work.position.y + work.size.height as i32;
 
-    let (w_log, h_log) = if expanded {
-        (EXPANDED_W, EXPANDED_H)
-    } else {
-        (COLLAPSED_BOX, COLLAPSED_BOX)
-    };
+    let (w_log, h_log) = dock_window_logical_size(edge, expanded);
     let req_w = (w_log * scale).round().max(1.0) as u32;
     let req_h = (h_log * scale).round().max(1.0) as u32;
 
@@ -1744,5 +1755,34 @@ fn phone_view(phone: &crate::domain::PhoneRecord) -> PhoneView {
         name: phone.name.clone(),
         trust: trust.to_string(),
         sas: phone.sas.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dock_window_logical_size, DockEdge, EXPANDED_H, EXPANDED_W};
+
+    #[test]
+    fn collapsed_dock_window_matches_the_visible_tab() {
+        assert_eq!(
+            dock_window_logical_size(DockEdge::Left, false),
+            (34.0, 138.0)
+        );
+        assert_eq!(
+            dock_window_logical_size(DockEdge::Right, false),
+            (34.0, 138.0)
+        );
+        assert_eq!(
+            dock_window_logical_size(DockEdge::Top, false),
+            (138.0, 34.0)
+        );
+        assert_eq!(
+            dock_window_logical_size(DockEdge::Bottom, false),
+            (138.0, 34.0)
+        );
+        assert_eq!(
+            dock_window_logical_size(DockEdge::Left, true),
+            (EXPANDED_W, EXPANDED_H)
+        );
     }
 }
