@@ -2,6 +2,7 @@ import * as React from "react";
 import { Laptop, Send, Settings as SettingsIcon } from "lucide-react";
 import { useLocale } from "../shared/locales";
 import { cn } from "../shared/lib/utils";
+import { OnboardingAndTour } from "../shared/onboarding";
 import { Button } from "../shared/ui/button";
 import { Toaster } from "../shared/ui/toast";
 
@@ -170,6 +171,15 @@ export function PhoneFrame({
           );
         })}
       </footer>
+      <OnboardingAndTour
+        surface="phone"
+        onTourStepChange={(step) => {
+          const target = TAB_ORDER[step];
+          if (target && target !== activeTab) {
+            onSelectTab(target);
+          }
+        }}
+      />
       <Toaster />
     </section>
   );

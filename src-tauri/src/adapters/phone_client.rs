@@ -12,8 +12,8 @@ use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 use crate::adapters::channel::{handshake_initiator, sas, Frames};
 use crate::adapters::keys::{decode_public_key, KeyPair};
 use crate::domain::{
-    mailbox_for, require_lan_host, BatchId, Hello, HostError, Msg, PcId, QrPayload, RelayInfo,
-    MAX_IMAGE_BYTES,
+    mailbox_for, require_lan_host, BatchId, DeliveryReceipt, Hello, HostError, Msg, PcId,
+    QrPayload, RelayInfo, MAX_IMAGE_BYTES,
 };
 
 const READY_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -295,6 +295,7 @@ fn hello(name: &str, pairing_token: Option<String>, pair: bool) -> Hello {
     Hello {
         pairing_token,
         pair,
+        delivery_receipt: !pair,
         name: name.to_string(),
     }
 }
@@ -371,9 +372,10 @@ async fn session_for(
 async fn expect_ack(
     frames: &mut WsFrames,
     session: &mut crate::adapters::channel::Session,
-) -> Result<(), HostError> {
+) -> Result<DeliveryReceipt, HostError> {
     match session.recv(frames).await? {
-        Some(Msg::Ack) => Ok(()),
+        Some(Msg::Ack) => Ok(DeliveryReceipt::Received),
+        Some(Msg::DeliveryReceipt(receipt)) => Ok(receipt),
         Some(Msg::Error { code }) => Err(code_error(&code)),
         _ => Err(HostError::Unreachable),
     }
@@ -385,7 +387,7 @@ pub async fn send_batch(
     name: &str,
     batch_id: &BatchId,
     images: &[Vec<u8>],
-) -> Result<(), HostError> {
+) -> Result<DeliveryReceipt, HostError> {
     if images.is_empty() {
         return Err(HostError::ImageUndecodable);
     }
@@ -423,7 +425,7 @@ pub async fn send_text(
     name: &str,
     batch_id: &BatchId,
     text: &str,
-) -> Result<(), HostError> {
+) -> Result<DeliveryReceipt, HostError> {
     let run = async {
         let (mut frames, mut session) = session_for(dest, keys, name).await?;
         session

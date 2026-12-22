@@ -28,7 +28,7 @@ mod tests {
 
     use chrono::TimeZone;
 
-    use crate::domain::{settings_from_json, DeviceId, DeviceTrust, HostError};
+    use crate::domain::{settings_from_json, DeliveryReceipt, DeviceId, DeviceTrust, HostError};
     use crate::ports::{FixedClock, MemoryStore, RecordingClipboard, RecordingNotifier, Store};
     use crate::use_cases::*;
 
@@ -418,7 +418,7 @@ mod tests {
 
         let clipboard = RecordingClipboard::new();
         let notifier = RecordingNotifier::new();
-        ingest_batch(
+        let receipt = ingest_batch(
             &mut store,
             &clipboard,
             &notifier,
@@ -428,6 +428,7 @@ mod tests {
             now(),
         )
         .unwrap();
+        assert_eq!(receipt, DeliveryReceipt::Stored);
         assert_eq!(clipboard.count(), 0);
         assert_eq!(store.list_batches().unwrap().len(), 1);
         assert_eq!(
@@ -453,7 +454,7 @@ mod tests {
         let mut store = MemoryStore::new();
         let device_id = trust_phone(&mut store);
         let notifier = RecordingNotifier::new();
-        ingest_batch(
+        let receipt = ingest_batch(
             &mut store,
             &FailingClipboard,
             &notifier,
@@ -463,6 +464,7 @@ mod tests {
             now(),
         )
         .unwrap();
+        assert_eq!(receipt, DeliveryReceipt::Stored);
         assert_eq!(store.list_batches().unwrap().len(), 1);
         assert_eq!(store.files.len(), 1);
         assert_eq!(
@@ -593,7 +595,7 @@ mod tests {
         device_id: &DeviceId,
         batch_id: crate::domain::BatchId,
         text: &str,
-    ) -> Result<(), HostError> {
+    ) -> Result<DeliveryReceipt, HostError> {
         ingest_text(store, clipboard, notifier, device_id, batch_id, text, now())
     }
 
@@ -604,16 +606,50 @@ mod tests {
         let clipboard = RecordingClipboard::new();
         let notifier = RecordingNotifier::new();
         let batch_id = crate::domain::BatchId::generate();
-        send_text(&mut store, &clipboard, &notifier, &device_id, batch_id.clone(), "hello")
+        let first = send_text(&mut store, &clipboard, &notifier, &device_id, batch_id.clone(), "hello")
             .unwrap();
+        assert_eq!(first, DeliveryReceipt::Copied);
         // Same batch id again: no second copy, no second notice.
-        send_text(&mut store, &clipboard, &notifier, &device_id, batch_id, "hello")
+        let repeated = send_text(&mut store, &clipboard, &notifier, &device_id, batch_id, "hello")
             .unwrap();
+        assert_eq!(repeated, DeliveryReceipt::Received);
         let batches = store.list_batches().unwrap();
         assert_eq!(batches.len(), 1);
         assert_eq!(batches[0].texts[0].text, "hello");
         assert_eq!(clipboard.text_count(), 1);
         assert_eq!(notifier.bodies().len(), 1);
+    }
+
+    #[test]
+    fn notification_failure_does_not_hide_a_committed_delivery() {
+        struct FailingNotifier;
+        impl crate::ports::Notifier for FailingNotifier {
+            fn notify(
+                &self,
+                _batch_id: &crate::domain::BatchId,
+                _title: &str,
+                _body: &str,
+            ) -> Result<(), HostError> {
+                Err(HostError::Storage("notifications unavailable".into()))
+            }
+        }
+
+        let mut store = MemoryStore::new();
+        let phone = trust_phone(&mut store);
+        let clipboard = RecordingClipboard::new();
+        let receipt = ingest_text(
+            &mut store,
+            &clipboard,
+            &FailingNotifier,
+            &phone,
+            crate::domain::BatchId::generate(),
+            "hello",
+            now(),
+        )
+        .unwrap();
+        assert_eq!(receipt, DeliveryReceipt::Copied);
+        assert_eq!(clipboard.text_count(), 1);
+        assert_eq!(store.list_batches().unwrap().len(), 1);
     }
 
     #[test]

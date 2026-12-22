@@ -4,8 +4,8 @@ use std::sync::Mutex;
 use chrono::{DateTime, Utc};
 
 use crate::domain::{
-    notification_body, validate_image_with_options, BatchId, DeviceId, DeviceTrust, HostError,
-    PhoneRecord, ValidImage, MAX_BATCH_IMAGES,
+    notification_body, validate_image_with_options, BatchId, DeliveryReceipt, DeviceId, DeviceTrust,
+    HostError, PhoneRecord, ValidImage, MAX_BATCH_IMAGES,
 };
 use crate::ports::{Clipboard, HistoryBatch, ImageRecord, Notifier, Store};
 
@@ -94,7 +94,7 @@ fn commit_validated_batch(
     batch_id: BatchId,
     images: &[ValidImage],
     now: DateTime<Utc>,
-) -> Result<(), HostError> {
+) -> Result<DeliveryReceipt, HostError> {
     use crate::domain::ImageId;
     let mut records = Vec::with_capacity(images.len());
     for image in images {
@@ -110,7 +110,7 @@ fn commit_validated_batch(
         ));
     }
     if authorize_batch(store, device_id, &batch_id, images.len())? {
-        return Ok(());
+        return Ok(DeliveryReceipt::Received);
     }
     for (record, image) in &records {
         store.put_image(&record.file_name, &image.png)?;
@@ -143,7 +143,7 @@ pub fn finish_committed_batch(
     clipboard: &impl Clipboard,
     notifier: &impl Notifier,
     batch: CommittedBatch<'_>,
-) -> Result<(), HostError> {
+) -> Result<DeliveryReceipt, HostError> {
     let CommittedBatch {
         device_id,
         batch_id,
@@ -182,12 +182,16 @@ pub fn finish_committed_batch(
         false
     };
 
-    notifier.notify(
+    let _ = notifier.notify(
         &batch_id,
         "TossIt",
         &notification_body(&phone.name, count, copied, &locale),
-    )?;
-    Ok(())
+    );
+    Ok(if copied {
+        DeliveryReceipt::Copied
+    } else {
+        DeliveryReceipt::Stored
+    })
 }
 
 #[cfg(test)]
@@ -199,9 +203,9 @@ pub fn ingest_batch(
     batch_id: BatchId,
     images: &[Vec<u8>],
     now: DateTime<Utc>,
-) -> Result<(), HostError> {
+) -> Result<DeliveryReceipt, HostError> {
     if authorize_batch(store, device_id, &batch_id, images.len())? {
-        return Ok(());
+        return Ok(DeliveryReceipt::Received);
     }
     let validated = decode_batch_images(images)?;
     commit_validated_batch(

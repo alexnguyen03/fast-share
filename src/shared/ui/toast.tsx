@@ -81,8 +81,8 @@ export function Toaster(): React.JSX.Element | null {
           aria-live={item.variant === "destructive" ? "assertive" : "polite"}
           className={
             item.variant === "destructive"
-              ? "pointer-events-auto flex items-center gap-2 rounded-full bg-destructive px-3.5 py-1.5 text-xs font-semibold text-destructive-foreground"
-              : "pointer-events-auto flex items-center gap-2 rounded-full bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground"
+              ? "pointer-events-auto flex items-center gap-2 rounded-full border border-destructive/25 bg-destructive/50 px-3.5 py-1.5 text-xs font-semibold text-destructive-foreground backdrop-blur-md"
+              : "pointer-events-auto flex items-center gap-2 rounded-full border border-foreground/15 bg-foreground/50 px-3.5 py-1.5 text-xs font-semibold text-background backdrop-blur-md"
           }
         >
           {item.variant === "destructive" ? (
@@ -99,7 +99,7 @@ export function Toaster(): React.JSX.Element | null {
                 dismiss(item.id);
                 action?.onAction();
               }}
-              className="ml-1 rounded-full bg-primary-foreground/20 px-2 py-0.5 text-xs font-bold tracking-wide uppercase transition-colors hover:bg-primary-foreground/30 focus-visible:ring-2 focus-visible:ring-primary-foreground/60 focus-visible:outline-none"
+              className="ml-1 rounded-full bg-background/20 px-2 py-0.5 text-xs font-bold tracking-wide uppercase transition-colors hover:bg-background/30 focus-visible:ring-2 focus-visible:ring-background/60 focus-visible:outline-none"
             >
               {item.action.label}
             </button>

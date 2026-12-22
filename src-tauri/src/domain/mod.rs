@@ -12,7 +12,7 @@ pub use device::{notification_body, text_notification_body, DeviceTrust, PhoneRe
 pub use error::HostError;
 pub use ids::{BatchId, DeviceId, ImageId, PcId, TextId};
 pub use text::{validate_text, MAX_TEXT_BYTES};
-pub use wire::{Hello, Msg, CHUNK_BYTES};
+pub use wire::{DeliveryReceipt, Hello, Msg, CHUNK_BYTES};
 #[cfg(test)]
 pub use image::validate_image;
 pub use image::{validate_image_with_options, ValidImage, MAX_BATCH_IMAGES, MAX_IMAGE_BYTES};

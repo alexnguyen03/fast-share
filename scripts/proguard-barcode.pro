@@ -5,5 +5,7 @@
 -keep class com.google.mlkit.** { *; }
 -keep class com.google.android.gms.internal.mlkit_vision_barcode.** { *; }
 -keep class app.tauri.barcodescanner.** { *; }
+-keep class app.tauri.plugin.PluginManager { *; }
+-keep class app.tauri.plugin.PluginHandle { *; }
 -dontwarn androidx.camera.**
 -dontwarn com.google.mlkit.**

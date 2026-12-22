@@ -15,7 +15,7 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-black/75 backdrop-blur-[2px]",
+      "fixed inset-0 z-50 touch-none overscroll-none bg-black/75 backdrop-blur-[2px]",
       className,
     )}
     {...props}
@@ -26,25 +26,31 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName;
 const DialogContent = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
-  <DialogPortal>
-    <DialogOverlay />
-    <DialogPrimitive.Content
-      ref={ref}
-      className={cn(
-        "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100%-1.5rem)] w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-2.5 overflow-hidden rounded-2xl border-0 bg-popover p-3 text-popover-foreground shadow-[0_14px_38px_rgba(0,0,0,0.35)] focus:outline-none",
-        className,
-      )}
-      {...props}
-    >
-      {children}
-      <DialogPrimitive.Close className="absolute top-3 right-3 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-secondary/85 text-foreground transition-colors hover:bg-secondary">
-        <X className="h-4 w-4" />
-        <span className="sr-only">Close</span>
-      </DialogPrimitive.Close>
-    </DialogPrimitive.Content>
-  </DialogPortal>
-));
+>(({ className, children, ...props }, ref) => {
+  // Radix locks background scrolling only while the modal is mounted.
+  return (
+    <DialogPortal>
+      <DialogOverlay />
+      <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-hidden px-3 pt-[max(12px,env(safe-area-inset-top,0px))] pb-[max(12px,env(safe-area-inset-bottom,0px))]">
+        <DialogPrimitive.Content
+          ref={ref}
+          data-no-swipe
+          className={cn(
+            "pointer-events-auto relative flex max-h-full w-full max-w-md flex-col gap-2.5 overflow-y-auto overscroll-contain touch-pan-y rounded-2xl border-0 bg-popover p-3 text-popover-foreground shadow-[0_14px_38px_rgba(0,0,0,0.35)] focus:outline-none",
+            className,
+          )}
+          {...props}
+        >
+          {children}
+          <DialogPrimitive.Close className="absolute top-3 right-3 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full bg-secondary/85 text-foreground transition-colors hover:bg-secondary">
+            <X className="h-4 w-4" />
+            <span className="sr-only">Close</span>
+          </DialogPrimitive.Close>
+        </DialogPrimitive.Content>
+      </div>
+    </DialogPortal>
+  );
+});
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 const DialogTitle = React.forwardRef<

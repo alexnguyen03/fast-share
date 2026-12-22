@@ -9,8 +9,8 @@ use tauri_plugin_opener::OpenerExt;
 use crate::adapters::keys::{decode_public_key, KeyPair};
 use crate::adapters::phone_client::{self, remembered_qr};
 use crate::domain::{
-    parse_qr, validate_text, BatchId, DeviceId, DeviceTrust, HostError, ImageId, PcId, QrPayload,
-    TextId, MAX_IMAGE_BYTES,
+    parse_qr, validate_text, BatchId, DeliveryReceipt, DeviceId, DeviceTrust, HostError, ImageId,
+    PcId, QrPayload, TextId, MAX_IMAGE_BYTES,
 };
 use crate::ports::{Clipboard, Store};
 use crate::runtime::{DockEdge, SharedHost, WindowPrefs};
@@ -266,7 +266,12 @@ fn begin_window_dragging(window: &tauri::WebviewWindow) {
 
 const EXPANDED_W: f64 = 420.0;
 const EXPANDED_H: f64 = 680.0;
-const COLLAPSED_BOX: f64 = 160.0;
+/// Matches the collapsed pull tab in `src/desktop/frame.tsx`
+/// (`w-[34px] min-h-[138px]` on the side edges, rotated on the top/bottom edges).
+/// Keeping the window this small leaves no transparent area to capture clicks meant
+/// for the app underneath.
+const COLLAPSED_TAB_THICKNESS: f64 = 34.0;
+const COLLAPSED_TAB_LENGTH: f64 = 138.0;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const SNAP_THRESHOLD_PX: i32 = 40;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -695,6 +700,16 @@ pub(crate) fn handle_window_moved(window: &tauri::WebviewWindow, shared: &Shared
     }
 }
 
+fn dock_window_logical_size(edge: DockEdge, expanded: bool) -> (f64, f64) {
+    if expanded {
+        return (EXPANDED_W, EXPANDED_H);
+    }
+    match edge {
+        DockEdge::Left | DockEdge::Right => (COLLAPSED_TAB_THICKNESS, COLLAPSED_TAB_LENGTH),
+        DockEdge::Top | DockEdge::Bottom => (COLLAPSED_TAB_LENGTH, COLLAPSED_TAB_THICKNESS),
+    }
+}
+
 fn apply_dock_geometry(
     window: &tauri::WebviewWindow,
     edge: DockEdge,
@@ -712,11 +727,7 @@ fn apply_dock_geometry(
     let mon_right = work.position.x + work.size.width as i32;
     let mon_bottom = work.position.y + work.size.height as i32;
 
-    let (w_log, h_log) = if expanded {
-        (EXPANDED_W, EXPANDED_H)
-    } else {
-        (COLLAPSED_BOX, COLLAPSED_BOX)
-    };
+    let (w_log, h_log) = dock_window_logical_size(edge, expanded);
     let req_w = (w_log * scale).round().max(1.0) as u32;
     let req_h = (h_log * scale).round().max(1.0) as u32;
 
@@ -1501,7 +1512,7 @@ pub(crate) async fn send_batch(
     pc_id: String,
     batch_id: String,
     images: Vec<String>,
-) -> Result<(), String> {
+) -> Result<DeliveryReceipt, String> {
     if images.is_empty() {
         return Err(HostError::ImageUndecodable.to_string());
     }
@@ -1535,7 +1546,7 @@ pub(crate) async fn send_text(
     pc_id: String,
     batch_id: String,
     text: String,
-) -> Result<(), String> {
+) -> Result<DeliveryReceipt, String> {
     validate_text(&text).map_err(text_err)?;
     let parsed_batch_id = BatchId::parse(batch_id).map_err(text_err)?;
     let id = PcId::parse(pc_id).map_err(text_err)?;
@@ -1548,10 +1559,14 @@ pub(crate) async fn send_text(
 
 /// Looks up the paired computer and runs `send`. On a network failure it re-browses mDNS once
 /// (the computer's IP may have changed) and retries with the updated address.
-async fn deliver_to_pc<F, Fut>(state: &SharedHost, id: &PcId, send: F) -> Result<(), String>
+async fn deliver_to_pc<F, Fut>(
+    state: &SharedHost,
+    id: &PcId,
+    send: F,
+) -> Result<DeliveryReceipt, String>
 where
     F: Fn(QrPayload, KeyPair, String) -> Fut,
-    Fut: std::future::Future<Output = Result<(), HostError>>,
+    Fut: std::future::Future<Output = Result<DeliveryReceipt, HostError>>,
 {
     let (keys, name, qr) = {
         let host = state.lock().map_err(text_err)?;
@@ -1565,7 +1580,7 @@ where
     };
 
     match send(qr, keys.clone(), name.clone()).await {
-        Ok(()) => Ok(()),
+        Ok(receipt) => Ok(receipt),
         Err(
             first_err @ (HostError::Unreachable
             | HostError::NoServer { .. }
@@ -1620,11 +1635,61 @@ fn app_group_dir() -> Option<std::path::PathBuf> {
     crate::adapters::shared_images::ios_app_group(APP_GROUP)
 }
 
+#[derive(Debug, serde::Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AnonymousFeedbackPayload {
+    category: String,
+    title: String,
+    body: String,
+    app_version: String,
+    build: String,
+    platform: String,
+    locale: String,
+}
+
+#[tauri::command]
+async fn submit_anonymous_feedback(
+    endpoint: String,
+    payload: AnonymousFeedbackPayload,
+) -> Result<(), String> {
+    if !endpoint.starts_with("https://") || !endpoint.ends_with("/feedback") {
+        return Err("invalid feedback endpoint".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let res = client
+        .post(&endpoint)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !res.status().is_success() {
+        let status = res.status().as_u16();
+        return Err(format!("feedback server returned HTTP {status}"));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn open_feedback_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    const ALLOWED_PREFIX: &str = "https://github.com/alexnguyen03/fast-share/issues/new";
+    if !url.starts_with(ALLOWED_PREFIX) {
+        return Err("unsupported feedback url".to_string());
+    }
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
 pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
         surface,
         wifi_name,
         read_phone_clipboard,
+        open_feedback_url,
+        submit_anonymous_feedback,
         request_wifi_permission,
         start_drag,
         get_window_prefs,
@@ -1690,5 +1755,34 @@ fn phone_view(phone: &crate::domain::PhoneRecord) -> PhoneView {
         name: phone.name.clone(),
         trust: trust.to_string(),
         sas: phone.sas.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dock_window_logical_size, DockEdge, EXPANDED_H, EXPANDED_W};
+
+    #[test]
+    fn collapsed_dock_window_matches_the_visible_tab() {
+        assert_eq!(
+            dock_window_logical_size(DockEdge::Left, false),
+            (34.0, 138.0)
+        );
+        assert_eq!(
+            dock_window_logical_size(DockEdge::Right, false),
+            (34.0, 138.0)
+        );
+        assert_eq!(
+            dock_window_logical_size(DockEdge::Top, false),
+            (138.0, 34.0)
+        );
+        assert_eq!(
+            dock_window_logical_size(DockEdge::Bottom, false),
+            (138.0, 34.0)
+        );
+        assert_eq!(
+            dock_window_logical_size(DockEdge::Left, true),
+            (EXPANDED_W, EXPANDED_H)
+        );
     }
 }

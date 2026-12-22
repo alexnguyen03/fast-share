@@ -39,9 +39,15 @@ Forgetting a device removes trust; the next visit needs a new pairing. Each wire
 
 ## Send a batch
 
-The phone shares one or more images from Photos (or Android's share sheet / quick capture), edits them, then sends the edited bytes over the channel: `begin-images { batchId, count }`, then for each image `item { size }` and its `chunk` messages, then `end`. The computer answers `ack` or `error { code }`.
+The phone shares one or more images from Photos (or Android's share sheet / quick capture), edits them, then sends the edited bytes over the channel: `begin-images { batchId, count }`, then for each image `item { size }` and its `chunk` messages, then `end`. The computer answers with an ACK (see below) or `error { code }`.
 
 The computer checks that the sender's key is trusted and the image count (1 through 20) before reading the bytes. It accepts the batch only when every image is at most 20 MiB, the batch is at most 100 MiB, neither dimension exceeds 8192 (up to 256 MiB decoded RGBA), and every image decodes. All limits are enforced after decryption. A repeated `batchId` from the same device is a no-op that is acknowledged without storing duplicates, overwriting the clipboard, or sending another notification. For a new batch it validates and re-encodes every image as PNG (`Rgb8` when opaque, `Rgba8` when translucent) before committing the batch, naming each file `image-{imageId}.png`.
+
+### Delivery confirmation
+
+A phone may include `delivery_receipt: true` in its encrypted CBOR `Hello` to request a detailed ACK. The field defaults to false if absent; older hosts ignore it. A host sends `delivery-receipt` only to an opted-in phone. Otherwise it sends the original `ack`. A new phone must accept both.
+
+The receipt status is `copied` if this delivery was stored and its clipboard write succeeded, `stored` if it was stored without a successful clipboard write, or `received` if the batch was already stored. A legacy `ack` also means `received` to the phone; it provides no clipboard status. Repeated batches never overwrite the clipboard or notify again. A notification failure after storage does not fail the delivery. Receipts travel inside the same Noise session on LAN and relay.
 
 ## Send text
 

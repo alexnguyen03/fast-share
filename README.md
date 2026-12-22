@@ -260,6 +260,16 @@ Install `FastShare.ipa` from `fast-share-ios` without re-signing it. A new signa
 
 The `.p12` password and the provisioning profiles are credentials. Keep them in GitHub secrets only.
 
+## Anonymous feedback (Cloudflare Worker) & data privacy
+
+TossIt has **no cloud backend, no accounts, and no telemetry**. All image and clipboard transfers stay on your local Wi-Fi (or your own self-hosted E2EE relay in [`relay/`](relay/)).
+
+To let users without a GitHub account report bugs or suggest ideas from **Settings → Feedback & Bugs**, this repository includes an optional, auditable Cloudflare Worker in [`feedback-worker/`](feedback-worker/):
+
+- **Strictly feedback-only:** The app never contacts the Worker in the background — only when you explicitly click **Send anonymously**.
+- **No personal or transfer data:** Only the feedback text you typed plus app version, build stamp, OS platform, and language are sent. Images, clipboard contents, pairing keys, device names, and IP addresses are never logged or forwarded to GitHub.
+- See [`feedback-worker/README.md`](feedback-worker/README.md) for the 1-minute deploy guide and [`SECURITY.md`](SECURITY.md) for the full privacy statement.
+
 ## License
 
 [MIT](LICENSE)
