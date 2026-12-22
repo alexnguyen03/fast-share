@@ -493,14 +493,14 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
 
   return (
     <section className="panel editor relative flex h-[100svh] max-h-[100svh] w-full flex-col overflow-hidden bg-background text-foreground">
-      <header className="flex items-center gap-1 px-2.5 pt-1 pb-1">
+      <header className="flex items-center gap-0.5 px-2.5 pt-1 pb-1">
         <Button
           variant="ghost"
           aria-label={en.done}
           aria-haspopup="menu"
           aria-expanded={doneMenuOpen}
           onClick={() => setDoneMenuOpen((open) => !open)}
-          className="h-11 min-w-11 rounded-full px-3 text-base font-semibold"
+          className="h-11 min-w-10 rounded-full px-2.5 text-base font-semibold"
         >
           {en.done}
         </Button>
@@ -511,7 +511,7 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
             aria-label={en.undo}
             title={en.undo}
             disabled={(currentDraft?.marks.length ?? 0) === 0}
-            className="h-11 w-11 rounded-full"
+            className="h-10 w-10 rounded-full"
             onClick={() => undoMark()}
           >
             <Undo2 className="h-5 w-5" />
@@ -522,7 +522,7 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
             aria-label={en.redo}
             title={en.redo}
             disabled={removedMarks.length === 0}
-            className="h-11 w-11 rounded-full"
+            className="h-10 w-10 rounded-full"
             onClick={() => redoMark()}
           >
             <Redo2 className="h-5 w-5" />
@@ -534,20 +534,31 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
           aria-label={en.discardEdits}
           title={en.discardEdits}
           disabled={(currentDraft?.marks.length ?? 0) === 0}
-          className="h-11 w-11 rounded-full"
+          className="h-10 w-10 rounded-full"
           onClick={() => setDiscardEditsOpen(true)}
         >
-          <RotateCcw className="h-5.5 w-5.5" />
+          <RotateCcw className="h-5 w-5" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={en.deleteImage}
+          title={en.deleteImage}
+          disabled={options.drafts.length === 0}
+          className="h-10 w-10 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
+          onClick={() => setDeleteOpen(true)}
+        >
+          <Trash2 className="h-5 w-5" />
         </Button>
         <Button
           variant="ghost"
           size="icon"
           aria-label={en.addImage}
           title={en.addImage}
-          className="h-11 w-11 rounded-full"
+          className="h-10 w-10 rounded-full"
           onClick={() => fileInputRef.current?.click()}
         >
-          <ImagePlus className="h-5.5 w-5.5" />
+          <ImagePlus className="h-5 w-5" />
         </Button>
         <Button
           size="icon"
@@ -584,28 +595,20 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
                 options.onClose();
               }}
             />
-            <div role="separator" className="mx-2 my-1 h-px bg-border" />
             {options.drafts.length > 1 ? (
-              <DoneMenuItem
-                danger
-                label={en.discardAll}
-                icon={<CircleX className="h-5 w-5" />}
-                onSelect={() => {
-                  setDoneMenuOpen(false);
-                  setDiscardAllOpen(true);
-                }}
-              />
+              <>
+                <div role="separator" className="mx-2 my-1 h-px bg-border" />
+                <DoneMenuItem
+                  danger
+                  label={en.discardAll}
+                  icon={<CircleX className="h-5 w-5" />}
+                  onSelect={() => {
+                    setDoneMenuOpen(false);
+                    setDiscardAllOpen(true);
+                  }}
+                />
+              </>
             ) : null}
-            <DoneMenuItem
-              danger
-              label={en.deleteImage}
-              icon={<Trash2 className="h-5 w-5" />}
-              disabled={options.drafts.length === 0}
-              onSelect={() => {
-                setDoneMenuOpen(false);
-                setDeleteOpen(true);
-              }}
-            />
           </div>
         </>
       ) : null}
