@@ -1,4 +1,4 @@
-import type { Draft } from "./editor/editor";
+import type { Draft } from "../editor/types";
 
 // IndexedDB, not localStorage: a few full-size screenshots exceed its ~5MB cap.
 const DB = "fast-share-drafts";

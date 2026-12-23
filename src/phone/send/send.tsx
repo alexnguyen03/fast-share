@@ -25,7 +25,8 @@ import { Input } from "../../shared/ui/input";
 import { getOrCreateRoot } from "../../shared/ui/render";
 import { showToast } from "../../shared/ui/toast";
 import { filesToBase64, mountDevices } from "../devices/devices";
-import { mountEditor, type Draft } from "../editor/editor";
+import { loadEditorPlugin } from "../../editor/registry";
+import type { Draft } from "../../editor/types";
 import { PhoneFrame, type PhoneTab } from "../frame";
 import { loadDrafts, saveDrafts } from "../draft-store";
 import { buzzIfEnabled } from "../haptics";
@@ -541,7 +542,7 @@ async function chooseDestination(root: HTMLElement, drafts: Draft[]): Promise<vo
     showOffline(root, drafts);
     return;
   }
-  openEditor(root, drafts);
+  void openEditor(root, drafts);
 }
 
 function showOffline(root: HTMLElement, drafts: Draft[]): void {
@@ -597,12 +598,17 @@ function showOffline(root: HTMLElement, drafts: Draft[]): void {
   );
 }
 
-function openEditor(root: HTMLElement, drafts: Draft[]): void {
-  keepDrafts(drafts);
+async function openEditor(root: HTMLElement, initial: Draft[]): Promise<void> {
+  keepDrafts(initial);
+  let drafts = initial;
   let targets: Destination[] = [];
-  mountEditor(root, {
+  const plugin = await loadEditorPlugin();
+  plugin.mount(root, {
     drafts,
-    onChange: () => keepDrafts(drafts),
+    onChange: (next) => {
+      drafts = next;
+      keepDrafts(next);
+    },
     onClose: () => {
       keepDrafts(drafts);
       void mountPhone(root, "send");

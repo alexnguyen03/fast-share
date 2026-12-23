@@ -17,9 +17,9 @@ import {
   Type,
   Undo2,
 } from "lucide-react";
-import { t, useLocale, type LocaleStrings } from "../../shared/locales";
-import { localizeError } from "../../shared/locales/errors";
-import { markColors, type EditorTool, type Mark } from "../../shared/tools";
+import { t, useLocale, type LocaleStrings } from "../../../shared/locales";
+import { localizeError } from "../../../shared/locales/errors";
+import { markColors, type EditorTool, type Mark } from "../../../shared/tools";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,54 +29,28 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "../../shared/ui/alert-dialog";
-import { Button } from "../../shared/ui/button";
-import { Input } from "../../shared/ui/input";
-import { getOrCreateRoot } from "../../shared/ui/render";
-import { ColorPickerButton } from "../../shared/ui/color-picker";
-import { filesToBase64 } from "../devices/devices";
+} from "../../../shared/ui/alert-dialog";
+import { Button } from "../../../shared/ui/button";
+import { Input } from "../../../shared/ui/input";
+import { getOrCreateRoot } from "../../../shared/ui/render";
+import { ColorPickerButton } from "../../../shared/ui/color-picker";
+import { filesToBase64 } from "../../../phone/devices/devices";
+import type { Draft, EditorMountOptions, EditorPlugin } from "../../types";
 import { blurGridSize, exportDimensions, MAX_CANVAS_EDGE } from "./blur";
 import { dragCrop, FULL_CROP, isFullCrop, type CropGrip, type CropRect } from "./crop";
 
-export type Draft = {
-  id: string;
-  pngBase64: string;
-  marks: Mark[];
-};
-
-type Options = {
-  drafts: Draft[];
-  onClose: () => void;
-  /** Drops this whole toss: every image and its edits. */
-  onDiscardAll: () => void;
-  onChange?: () => void;
-  /** Asks which computers get the toss; false when the user backs out. */
-  chooseTargets: () => Promise<boolean>;
-  onSend: (batchId: string, images: string[]) => Promise<void>;
-};
-
-const toolIcons: Record<EditorTool, React.ReactNode> = {
-  line: <Slash className="h-5.5 w-5.5" />,
-  rect: <Square className="h-5.5 w-5.5" />,
-  ellipse: <Circle className="h-5.5 w-5.5" />,
-  arrow: <ArrowUpRight className="h-5.5 w-5.5" />,
-  blur: <Grid className="h-5.5 w-5.5" />,
-  text: <Type className="h-5.5 w-5.5" />,
-  erase: <Eraser className="h-5.5 w-5.5" />,
-};
+type Options = EditorMountOptions;
 
 // the dock order: shapes first, then the rest
-function dockTools(en: LocaleStrings): Array<[EditorTool, string]> {
-  return [
-    ["arrow", en.arrow],
-    ["line", en.line],
-    ["rect", en.rectangle],
-    ["ellipse", en.circle],
-    ["text", en.text],
-    ["blur", en.blur],
-    ["erase", en.erase],
-  ];
-}
+const TOOL_REGISTRY: Array<{ id: EditorTool; icon: React.ReactNode; label: (en: LocaleStrings) => string }> = [
+  { id: "arrow", icon: <ArrowUpRight className="h-5.5 w-5.5" />, label: (en) => en.arrow },
+  { id: "line", icon: <Slash className="h-5.5 w-5.5" />, label: (en) => en.line },
+  { id: "rect", icon: <Square className="h-5.5 w-5.5" />, label: (en) => en.rectangle },
+  { id: "ellipse", icon: <Circle className="h-5.5 w-5.5" />, label: (en) => en.circle },
+  { id: "text", icon: <Type className="h-5.5 w-5.5" />, label: (en) => en.text },
+  { id: "blur", icon: <Grid className="h-5.5 w-5.5" />, label: (en) => en.blur },
+  { id: "erase", icon: <Eraser className="h-5.5 w-5.5" />, label: (en) => en.erase },
+];
 // The picture fills the stage edge to edge; the crop grips sit on its border.
 const STAGE_PAD = 0;
 
@@ -154,11 +128,27 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
   const [discardAllOpen, setDiscardAllOpen] = React.useState<boolean>(false);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [removedMarks, setRemovedMarks] = React.useState<Mark[]>([]);
-  const [version, forceRender] = React.useReducer((x: number) => x + 1, 0);
-  // marks/drafts are mutated in place, so every forceRender is a change worth persisting
-  React.useEffect(() => {
-    options.onChange?.();
-  }, [version]);
+  // Owns a private copy: the host's `drafts` is never mutated, only replaced via onChange.
+  const [drafts, setDrafts] = React.useState<Draft[]>(() =>
+    options.drafts.map((draft) => ({ ...draft, marks: [...draft.marks] })),
+  );
+  const onChangeRef = React.useRef(options.onChange);
+  onChangeRef.current = options.onChange;
+
+  function commit(next: Draft[]): void {
+    setDrafts(next);
+    onChangeRef.current(next);
+  }
+
+  // Publishes `marks` as the current draft's new marks. During a drag gesture `marks` may
+  // already be the same array mutated in place for live canvas painting (see onPointerMove) —
+  // this just gives the host a fresh top-level reference once the gesture settles.
+  function commitMarks(marks: Mark[]): void {
+    if (!currentDraft) {
+      return;
+    }
+    commit(drafts.map((draft, i) => (i === selected ? { ...draft, marks } : draft)));
+  }
 
   // Back must not drop the toss silently: a sentinel history entry turns it into the Done menu.
   React.useEffect(() => {
@@ -187,16 +177,16 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
   const blankSwipeRef = React.useRef<{ x: number; y: number } | null>(null);
   const pendingBatchIdRef = React.useRef<string | null>(null);
 
-  const currentDraft = options.drafts[selected] ?? options.drafts[0];
+  const currentDraft = drafts[selected] ?? drafts[0];
 
   function undoMark(): void {
     if (!currentDraft || currentDraft.marks.length === 0) {
       return;
     }
     select(null);
-    const mark = currentDraft.marks.splice(-1, 1)[0];
+    const mark = currentDraft.marks[currentDraft.marks.length - 1];
     setRemovedMarks((previous) => [...previous, mark]);
-    forceRender();
+    commitMarks(currentDraft.marks.slice(0, -1));
     paint();
   }
 
@@ -206,9 +196,8 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
       return;
     }
     select(null);
-    currentDraft.marks = [];
     setRemovedMarks([]);
-    forceRender();
+    commitMarks([]);
     paint();
   }
 
@@ -218,9 +207,8 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
     }
     const mark = removedMarks[removedMarks.length - 1];
     select(null);
-    currentDraft.marks.push(mark);
     setRemovedMarks((previous) => previous.slice(0, -1));
-    forceRender();
+    commitMarks([...currentDraft.marks, mark]);
     paint();
   }
 
@@ -235,8 +223,7 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
     if (sel === null || !currentDraft) {
       return;
     }
-    currentDraft.marks[sel] = next;
-    forceRender();
+    commitMarks(currentDraft.marks.map((mark, i) => (i === sel ? next : mark)));
     paint();
   }
 
@@ -245,19 +232,18 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
     if (!mark || !currentDraft) {
       return;
     }
-    currentDraft.marks.push(moveMark(mark, 0.03, 0.03));
+    const marks = [...currentDraft.marks, moveMark(mark, 0.03, 0.03)];
     setRemovedMarks([]);
-    forceRender();
-    select(currentDraft.marks.length - 1);
+    commitMarks(marks);
+    select(marks.length - 1);
   }
 
   function deleteSelected(): void {
     if (sel === null || !currentDraft) {
       return;
     }
-    currentDraft.marks.splice(sel, 1);
+    commitMarks(currentDraft.marks.filter((_, i) => i !== sel));
     setRemovedMarks([]);
-    forceRender();
     select(null);
   }
 
@@ -268,15 +254,14 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
     setRemovedMarks([]);
   }
 
-  // drafts is the array send.tsx keeps as pendingDrafts, so mutating it in place keeps both in sync
   function deleteCurrent(): void {
-    options.drafts.splice(selected, 1);
-    if (options.drafts.length === 0) {
+    const next = drafts.filter((_, i) => i !== selected);
+    commit(next);
+    if (next.length === 0) {
       options.onClose();
       return;
     }
-    selectDraftAt(Math.min(selected, options.drafts.length - 1));
-    forceRender();
+    selectDraftAt(Math.min(selected, next.length - 1));
   }
 
   async function addImages(files: File[]): Promise<void> {
@@ -284,13 +269,15 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
     if (encoded.length === 0) {
       return;
     }
-    const first = options.drafts.length;
+    const first = drafts.length;
     const stamp = Date.now();
-    encoded.forEach((pngBase64, index) =>
-      options.drafts.push({ id: `draft-${stamp}-${index}`, pngBase64, marks: [] }),
-    );
+    const added: Draft[] = encoded.map((pngBase64, index) => ({
+      id: `draft-${stamp}-${index}`,
+      pngBase64,
+      marks: [],
+    }));
+    commit([...drafts, ...added]);
     selectDraftAt(first);
-    forceRender();
   }
 
   function commitText(): void {
@@ -301,17 +288,16 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
     if (!current || !text || !currentDraft) {
       return;
     }
-    currentDraft.marks.push({ tool: "text", x: current.x, y: current.y, text, color });
     setRemovedMarks([]);
-    forceRender();
+    commitMarks([...currentDraft.marks, { tool: "text", x: current.x, y: current.y, text, color }]);
     paint();
   }
 
   function swipeTo(offset: number): void {
-    if (options.drafts.length < 2) {
+    if (drafts.length < 2) {
       return;
     }
-    const next = (selected + offset + options.drafts.length) % options.drafts.length;
+    const next = (selected + offset + drafts.length) % drafts.length;
     selectDraftAt(next);
   }
 
@@ -436,10 +422,9 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
     const view = viewRectRef.current;
     const kept = currentDraft.marks.filter((mark) => !hitMark(mark, p, view, ctx));
     if (kept.length !== currentDraft.marks.length) {
-      currentDraft.marks = kept;
       select(null);
       setRemovedMarks([]);
-      forceRender();
+      commitMarks(kept);
       paint();
     }
   }
@@ -456,11 +441,11 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
     const batchId = pendingBatchIdRef.current ?? newBatchId();
     pendingBatchIdRef.current = batchId;
     try {
-      const totalChars = options.drafts.reduce((sum, item) => sum + item.pngBase64.length, 0);
-      const isHeavy = options.drafts.length > 2 || totalChars > 4_000_000;
+      const totalChars = drafts.reduce((sum, item) => sum + item.pngBase64.length, 0);
+      const isHeavy = drafts.length > 2 || totalChars > 4_000_000;
       setStatusLine(isHeavy ? en.sendingHeavy : en.sendingLight);
       const images: string[] = [];
-      for (const item of options.drafts) {
+      for (const item of drafts) {
         images.push(await exportDraft(item));
       }
       setStatusLine(en.sendingFlying);
@@ -544,7 +529,7 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
           size="icon"
           aria-label={en.deleteImage}
           title={en.deleteImage}
-          disabled={options.drafts.length === 0}
+          disabled={drafts.length === 0}
           className="h-10 w-10 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
           onClick={() => setDeleteOpen(true)}
         >
@@ -562,10 +547,10 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
         </Button>
         <Button
           size="icon"
-          aria-label={en.sendCount(options.drafts.length)}
-          title={en.sendCount(options.drafts.length)}
+          aria-label={en.sendCount(drafts.length)}
+          title={en.sendCount(drafts.length)}
           className="ml-1 h-11 w-11 rounded-full"
-          disabled={sending || options.drafts.length === 0}
+          disabled={sending || drafts.length === 0}
           onClick={() => {
             void handleSend();
           }}
@@ -595,7 +580,7 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
                 options.onClose();
               }}
             />
-            {options.drafts.length > 1 ? (
+            {drafts.length > 1 ? (
               <>
                 <div role="separator" className="mx-2 my-1 h-px bg-border" />
                 <DoneMenuItem
@@ -619,7 +604,7 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
           <AlertDialogHeader>
             <AlertDialogTitle>{en.discardDraftsTitle}</AlertDialogTitle>
             <AlertDialogDescription>
-              {en.discardDraftsDescription(options.drafts.length)}
+              {en.discardDraftsDescription(drafts.length)}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -681,7 +666,7 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
           onTouchEnd={(event) => {
             const start = touchSwipeRef.current;
             touchSwipeRef.current = null;
-            if (!start || event.changedTouches.length === 0 || options.drafts.length < 2) {
+            if (!start || event.changedTouches.length === 0 || drafts.length < 2) {
               return;
             }
             const end = event.changedTouches[0];
@@ -829,28 +814,30 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
               setDragging(false);
               if (currentDraft) {
                 const rest = currentDraft.marks.filter((m) => m.tool !== "crop");
-                currentDraft.marks = isFullCrop(cropDrag.rect)
+                const marks: Mark[] = isFullCrop(cropDrag.rect)
                   ? rest
                   : [...rest, { tool: "crop", ...cropDrag.rect }];
                 setRemovedMarks([]);
+                commitMarks(marks);
               }
-              forceRender();
               paint();
               return;
             }
             if (handleRef.current) {
               handleRef.current = null;
               setDragging(false);
-              forceRender();
+              if (currentDraft) {
+                commitMarks(currentDraft.marks);
+              }
               return;
             }
             const move = moveRef.current;
             if (move) {
               moveRef.current = null;
               setDragging(false);
-              if (move.moved) {
+              if (move.moved && currentDraft) {
                 setRemovedMarks([]);
-                forceRender();
+                commitMarks(currentDraft.marks);
               }
               select(move.index);
               return;
@@ -861,7 +848,7 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
               const dx = event.clientX - blank.x;
               const dy = event.clientY - blank.y;
               if (
-                options.drafts.length > 1 &&
+                drafts.length > 1 &&
                 Math.abs(dx) >= 48 &&
                 Math.abs(dy) <= 32
               ) {
@@ -886,15 +873,14 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
             const mark = markFromDrag(tool, originRef.current, end, color);
             currentMarkRef.current = null;
             if (currentDraft && markHasSize(mark)) {
-              currentDraft.marks.push(mark);
               setRemovedMarks([]);
+              commitMarks([...currentDraft.marks, mark]);
             }
-            forceRender();
             paint();
           }}
         />
 
-        {options.drafts.length === 0 ? (
+        {drafts.length === 0 ? (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
             <p className="text-sm font-medium text-muted-foreground">
               {en.noImagesLeft}
@@ -1003,10 +989,10 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
       </div>
 
       <div className="flex flex-col gap-2 px-2.5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]">
-        {options.drafts.length > 1 ? (
+        {drafts.length > 1 ? (
           <div className="flex items-center gap-2">
             <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto p-0.5 [scrollbar-width:none]">
-              {options.drafts.map((item, index) => (
+              {drafts.map((item, index) => (
                 <button
                   key={item.id}
                   type="button"
@@ -1045,22 +1031,22 @@ function PhoneEditorScreen({ options }: { options: Options }): React.JSX.Element
           aria-label={en.markup}
           className="grid grid-cols-8 items-center p-1.5"
         >
-          {dockTools(en).map(([name, label]) => (
+          {TOOL_REGISTRY.map(({ id, icon, label }) => (
             <Button
-              key={name}
+              key={id}
               variant="ghost"
-              aria-label={label}
-              aria-pressed={tool === name}
-              title={label}
-              disabled={options.drafts.length === 0}
+              aria-label={label(en)}
+              aria-pressed={tool === id}
+              title={label(en)}
+              disabled={drafts.length === 0}
               className={
-                tool === name
+                tool === id
                   ? "h-11 min-w-11 rounded-[14px] bg-accent p-0 text-primary hover:bg-accent"
                   : "h-11 min-w-11 rounded-[14px] p-0 text-muted-foreground"
               }
-              onClick={() => setTool(name)}
+              onClick={() => setTool(id)}
             >
-              {toolIcons[name]}
+              {icon}
             </Button>
           ))}
           <div className="flex h-11 items-center justify-center">
@@ -1353,6 +1339,8 @@ export function mountEditor(root: HTMLElement, options: Options): void {
   const reactRoot = getOrCreateRoot(root);
   reactRoot.render(<PhoneEditorScreen options={options} />);
 }
+
+export const defaultEditorPlugin: EditorPlugin = { id: "default", mount: mountEditor };
 
 function markFromDrag(
   tool: EditorTool,
