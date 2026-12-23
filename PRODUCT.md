@@ -46,6 +46,7 @@ Fast Share starts where LocalSend ends: the image is annotated on the phone, the
 
 - `README.md`: product positioning, build/device instructions, and the testing workflow.
 - `docs/protocol.md`, `docs/e2e.md`, `docs/relay.md`: wire protocol, Noise `XK` encryption, and optional self-hosted relay.
+- `docs/pc-to-phone-push.md`: design (not implemented) for the computer pushing to the phone over a kept-alive session.
 - `src/desktop/` (host: devices, history, preview, settings), `src/phone/` (devices, editor, send, settings), `src/shared/` (commands, lib, locales, ui).
 - `share-extension/`, `app-intents/`, `android/`, `relay/`.
 
