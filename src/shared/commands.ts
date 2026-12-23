@@ -695,6 +695,14 @@ export const api = {
     return invoke<Destination[]>("list_known_pcs");
   },
 
+  /** Remembers the ticked computers so the Android capture bubble sends to the same one. */
+  setLastTargets(pcIds: string[]): Promise<string[]> {
+    if (!inTauri()) {
+      return Promise.resolve(pcIds);
+    }
+    return invoke<string[]>("set_last_targets", { pcIds });
+  },
+
   discoverDestinations(): Promise<Destination[]> {
     if (!inTauri()) {
       return Promise.resolve(preview.destinations);

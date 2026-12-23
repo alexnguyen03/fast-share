@@ -756,6 +756,62 @@ pub(crate) fn error_code(error: &HostError) -> &'static str {
     }
 }
 
+/// What the Android capture bubble needs to tell apart: a network problem the user can retry
+/// from the overlay, versus a pairing or setup problem only the app can fix. The wire's
+/// [`error_code`] deliberately folds the network cases into `internal`.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn bridge_error_code(error: &HostError) -> &'static str {
+    match error {
+        HostError::UnknownPhone | HostError::NotTrusted | HostError::PairingRejected => {
+            "not-trusted"
+        }
+        HostError::PairingExpired => "expired",
+        HostError::Busy => "busy",
+        HostError::ImageTooLarge | HostError::TextTooLarge => "too-large",
+        HostError::ImageUndecodable
+        | HostError::InvalidId
+        | HostError::InvalidName
+        | HostError::InvalidText => "invalid",
+        HostError::Unreachable
+        | HostError::DifferentSubnet { .. }
+        | HostError::GuestWifiOrFirewall
+        | HostError::NoServer { .. }
+        | HostError::MulticastFiltered => "unreachable",
+        HostError::RelayRefused => "relay-refused",
+        HostError::RelayUnreachable | HostError::RelayNoAnswer => "relay-unreachable",
+        HostError::RelayPinMismatch => "relay-pin",
+        HostError::RelayComputerOffline => "relay-offline",
+        _ => "internal",
+    }
+}
+
+/// The computers the phone UI last sent to, in the order they were ticked. The Android
+/// capture bubble has no webview, so it reads this file to pick the same target.
+pub(crate) fn save_last_targets(dir: &std::path::Path, ids: &[String]) -> Result<(), HostError> {
+    let text = serde_json::to_string_pretty(ids)
+        .map_err(|error| HostError::Storage(error.to_string()))?;
+    crate::adapters::write_private_bytes(&dir.join("phone-targets.json"), text.as_bytes())
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn load_last_targets(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("phone-targets.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+        .unwrap_or_default()
+}
+
+/// The computer to send to when nothing more specific was asked for: the first remembered
+/// target that is still paired, else the first paired computer.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn default_target(known_pcs: &[KnownPc], last_targets: &[String]) -> Option<QrPayload> {
+    last_targets
+        .iter()
+        .filter_map(|id| known_pcs.iter().find(|pc| pc.pc_id.as_str() == id))
+        .find_map(crate::commands::known_destination)
+        .or_else(|| known_pcs.iter().find_map(crate::commands::known_destination))
+}
+
 fn checked_accumulate_image_bytes(total: usize, size: usize) -> Result<usize, HostError> {
     if size > MAX_IMAGE_BYTES {
         return Err(HostError::ImageTooLarge);
@@ -954,13 +1010,10 @@ impl PhoneSender {
         }
     }
 
-    /// The computer to send to when nothing more specific was asked for: the first paired
-    /// computer with a confirmed key. `known_pcs` only ever holds entries that have one
-    /// (`load_known_pcs` drops the rest), so this is just "the first paired computer".
+    /// The computer to send to when nothing more specific was asked for: the first
+    /// remembered target that is still paired, else the first paired computer.
     pub fn default_target(&self) -> Option<QrPayload> {
-        self.known_pcs
-            .iter()
-            .find_map(crate::commands::known_destination)
+        default_target(&self.known_pcs, &load_last_targets(&self.data_dir))
     }
 }
 
@@ -1435,6 +1488,79 @@ mod tests {
         assert!(!allow_pair_attempt(ip));
         let other: std::net::IpAddr = "10.99.0.8".parse().unwrap();
         assert!(allow_pair_attempt(other));
+    }
+
+    #[test]
+    fn remembered_targets_survive_a_round_trip_and_choose_the_default_computer() {
+        use super::{default_target, load_last_targets, save_last_targets, KnownPc};
+        use crate::domain::PcId;
+
+        let dir = std::env::temp_dir().join(format!("fast-share-targets-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pc = |id: &str| KnownPc {
+            pc_id: PcId::parse(id).unwrap(),
+            name: id.to_string(),
+            host: "192.168.1.10".into(),
+            port: 47654,
+            fingerprint: "a".repeat(64),
+            public_key: Some("key".into()),
+            pending: false,
+            sas: None,
+            failure: None,
+            relay: None,
+        };
+        let known = vec![pc("pc-first-0001"), pc("pc-second-0002")];
+
+        assert!(load_last_targets(&dir).is_empty());
+        assert_eq!(default_target(&known, &[]).unwrap().pc_id, "pc-first-0001");
+
+        let remembered = vec!["pc-second-0002".to_string(), "pc-first-0001".to_string()];
+        save_last_targets(&dir, &remembered).unwrap();
+        assert_eq!(load_last_targets(&dir), remembered);
+        assert_eq!(
+            default_target(&known, &load_last_targets(&dir)).unwrap().pc_id,
+            "pc-second-0002"
+        );
+
+        // A remembered computer that was forgotten since then falls back to the first paired one.
+        let forgotten = vec!["pc-gone-0003".to_string()];
+        assert_eq!(default_target(&known, &forgotten).unwrap().pc_id, "pc-first-0001");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bridge_error_codes_separate_network_trouble_from_setup_trouble() {
+        use super::bridge_error_code;
+        use crate::domain::HostError;
+
+        assert_eq!(bridge_error_code(&HostError::Unreachable), "unreachable");
+        assert_eq!(
+            bridge_error_code(&HostError::NoServer {
+                host: "192.168.1.2".into(),
+                port: 47654
+            }),
+            "unreachable"
+        );
+        assert_eq!(
+            bridge_error_code(&HostError::DifferentSubnet {
+                local: "192.168.1.5".into(),
+                remote: "10.0.0.4".into()
+            }),
+            "unreachable"
+        );
+        assert_eq!(
+            bridge_error_code(&HostError::GuestWifiOrFirewall),
+            "unreachable"
+        );
+        assert_eq!(
+            bridge_error_code(&HostError::RelayComputerOffline),
+            "relay-offline"
+        );
+        assert_eq!(bridge_error_code(&HostError::RelayRefused), "relay-refused");
+        assert_eq!(bridge_error_code(&HostError::NotTrusted), "not-trusted");
+        assert_eq!(bridge_error_code(&HostError::ImageTooLarge), "too-large");
+        assert_eq!(bridge_error_code(&HostError::Storage("x".into())), "internal");
     }
 
     #[test]

@@ -27,6 +27,11 @@ function saveTargets(ids: string[]): void {
   }
 }
 
+/** The capture bubble has no webview, so the Rust side keeps its own copy of the choice. */
+function rememberTargets(ids: string[]): void {
+  void api.setLastTargets(ids).catch(() => {});
+}
+
 function TargetDialog({
   initialKnown,
   onDone,
@@ -120,6 +125,7 @@ function TargetDialog({
             disabled={ticked.length === 0}
             onClick={() => {
               saveTargets(ticked);
+              rememberTargets(ticked);
               onDone(known.filter((pc) => ticked.includes(pc.pcId)));
             }}
           >
@@ -141,6 +147,7 @@ export async function pickTargets(): Promise<Destination[] | null> {
     return null;
   }
   if (known.length === 1) {
+    rememberTargets([known[0].pcId]);
     return known;
   }
   return new Promise((resolve) => {

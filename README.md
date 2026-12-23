@@ -113,6 +113,8 @@ npm run tauri android dev
 
 `tauri android dev` installs the phone UI on an emulator or a USB device. Use it to scan a computer QR code and confirm the computer is listed. The Android share sheet, Quick Settings tile, and quick-capture edge handle are native code in `android/`, not under `gen/`: `npm run android:setup` (also part of `android:apk`) copies it into `src-tauri/gen/android` after every `tauri android init`. To show the edge handle, open Settings in the app and allow **Display over other apps** (Fast Share does not use an `AccessibilityService`, so banking apps that block third-party accessibility services continue to work). You can also add the **Fast Share** Quick Settings tile to capture without keeping the handle on.
 
+After a screenshot is captured, a small bubble appears with **Edit** and **Send** instead of opening the app. **Edit** opens the editor with that image. **Send** delivers the inbox to the computer the phone UI last sent to (the first paired computer when there is no such choice) straight from the background service, without starting the app. The result shows in the ongoing notification; a failed send keeps the images so **Edit** still works, and only a pairing or setup problem opens the app.
+
 To put a sideload APK on a real phone:
 
 ```bash
