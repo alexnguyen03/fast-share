@@ -206,6 +206,7 @@ mod tests {
     fn hello() -> Hello {
         Hello {
             delivery_receipt: false,
+            keep_alive: false,
             pairing_token: Some("tok".into()),
             pair: true,
             name: "Phone".into(),
@@ -276,5 +277,50 @@ mod tests {
         tx.send(frame).unwrap();
         let mut tampered = MemFrames { tx: d.tx.clone(), rx };
         assert!(resp.recv(&mut tampered).await.is_err());
+    }
+
+    // Spike for `docs/pc-to-phone-push.md`: a session already supports what a computer-initiated
+    // push needs. Neither test touches the handshake or the `Msg` wire format.
+    #[tokio::test]
+    async fn one_handshake_carries_more_than_one_exchange_either_way() {
+        let phone = KeyPair::generate().unwrap();
+        let desktop = KeyPair::generate().unwrap();
+        let (mut p, mut d) = pipe();
+        let h = hello();
+        let (init, resp) = tokio::join!(
+            handshake_initiator(&mut p, &phone, &desktop.public, &h),
+            handshake_responder(&mut d, &desktop),
+        );
+        let (mut init, mut resp) = (init.unwrap().session, resp.unwrap().0.session);
+
+        // phone -> computer, then computer -> phone, then phone -> computer again: no re-handshake.
+        init.send(&mut p, &Msg::Item { size: 1 }).await.unwrap();
+        assert_eq!(resp.recv(&mut d).await.unwrap(), Some(Msg::Item { size: 1 }));
+        resp.send(&mut d, &Msg::Ack).await.unwrap();
+        assert_eq!(init.recv(&mut p).await.unwrap(), Some(Msg::Ack));
+        init.send(&mut p, &Msg::Item { size: 2 }).await.unwrap();
+        assert_eq!(resp.recv(&mut d).await.unwrap(), Some(Msg::Item { size: 2 }));
+    }
+
+    #[tokio::test]
+    async fn the_computer_can_push_before_the_phone_sends_anything() {
+        let phone = KeyPair::generate().unwrap();
+        let desktop = KeyPair::generate().unwrap();
+        let (mut p, mut d) = pipe();
+        let h = hello();
+        let (init, resp) = tokio::join!(
+            handshake_initiator(&mut p, &phone, &desktop.public, &h),
+            handshake_responder(&mut d, &desktop),
+        );
+        let (mut init, mut resp) = (init.unwrap().session, resp.unwrap().0.session);
+
+        // The computer (responder) speaks first; the phone (initiator) never asked for this.
+        resp.send(&mut d, &Msg::Push { kind: "clipboard".into(), text: Some("hi".into()) })
+            .await
+            .unwrap();
+        assert_eq!(
+            init.recv(&mut p).await.unwrap(),
+            Some(Msg::Push { kind: "clipboard".into(), text: Some("hi".into()) })
+        );
     }
 }

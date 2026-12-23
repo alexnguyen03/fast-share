@@ -296,6 +296,7 @@ fn hello(name: &str, pairing_token: Option<String>, pair: bool) -> Hello {
         pairing_token,
         pair,
         delivery_receipt: !pair,
+        keep_alive: false,
         name: name.to_string(),
     }
 }
