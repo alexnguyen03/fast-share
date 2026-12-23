@@ -207,6 +207,8 @@ pub fn start(app: tauri::AppHandle) -> Result<(), String> {
         data_dir: dir,
     })));
     app.manage(shared.clone());
+    #[cfg(target_os = "android")]
+    let _ = LIVE_HOST.set(shared.clone());
     if !is_mobile {
         let (_, listener) = binding.ok_or_else(|| "no free LAN port".to_string())?;
         spawn_server(shared.clone(), cert_for_server, listener);
@@ -738,7 +740,7 @@ async fn receive_text<F: Frames>(
 }
 
 /// Short codes the phone maps back to its own error messages.
-fn error_code(error: &HostError) -> &'static str {
+pub(crate) fn error_code(error: &HostError) -> &'static str {
     match error {
         HostError::UnknownPhone | HostError::NotTrusted | HostError::PairingRejected => {
             "not-trusted"
@@ -902,6 +904,63 @@ impl HostInner {
 
     pub fn save_window_prefs(&self) {
         let _ = write_json(&self.data_dir.join("window-prefs.json"), &self.window_prefs);
+    }
+}
+
+/// Set once `start()` has built the app's [`SharedHost`], so a native caller that runs in the
+/// same process (the app is already open) can send through it instead of reloading from disk.
+/// Only the Android JNI bridge reads this; it is the only caller that can run before (or
+/// outside of) a live Tauri app.
+#[cfg(target_os = "android")]
+static LIVE_HOST: OnceLock<SharedHost> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub fn shared_host() -> Option<SharedHost> {
+    LIVE_HOST.get().cloned()
+}
+
+/// Everything a phone needs to send a batch to a known computer, without the rest of
+/// [`HostInner`] (the LAN server, clipboard, notifier, ...) that only the desktop role uses.
+/// [`PhoneSender::load`] reads it straight from disk for a cold start (a background service
+/// with no Tauri app running yet); [`PhoneSender::from_host`] reuses a live app's state instead.
+#[cfg(target_os = "android")]
+pub struct PhoneSender {
+    pub keys: KeyPair,
+    pub name: String,
+    pub known_pcs: Vec<KnownPc>,
+    pub data_dir: std::path::PathBuf,
+}
+
+#[cfg(target_os = "android")]
+impl PhoneSender {
+    pub fn load(dir: &std::path::Path) -> Result<Self, HostError> {
+        let keys = load_or_create_keys(dir)?;
+        let phone = load_phone(dir, &keys)?;
+        let known_pcs = load_known_pcs(dir)?;
+        Ok(Self {
+            keys,
+            name: phone.name,
+            known_pcs,
+            data_dir: dir.to_path_buf(),
+        })
+    }
+
+    pub fn from_host(host: &HostInner) -> Self {
+        Self {
+            keys: host.keys.clone(),
+            name: host.phone.name.clone(),
+            known_pcs: host.known_pcs.clone(),
+            data_dir: host.data_dir.clone(),
+        }
+    }
+
+    /// The computer to send to when nothing more specific was asked for: the first paired
+    /// computer with a confirmed key. `known_pcs` only ever holds entries that have one
+    /// (`load_known_pcs` drops the rest), so this is just "the first paired computer".
+    pub fn default_target(&self) -> Option<QrPayload> {
+        self.known_pcs
+            .iter()
+            .find_map(crate::commands::known_destination)
     }
 }
 

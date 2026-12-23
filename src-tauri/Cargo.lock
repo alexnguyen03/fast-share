@@ -1261,6 +1261,7 @@ dependencies = [
  "hex",
  "if-addrs",
  "image",
+ "jni",
  "mdns-sd",
  "objc2",
  "objc2-foundation",

@@ -1,9 +1,39 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use crate::domain::HostError;
 
+/// Guards the inbox directory so the webview's [`take_inbox`] and a native background send
+/// (which must peek the images, try to deliver them, and only then remove them) never run at
+/// the same time and race over the same manifest and files.
+pub static INBOX_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn take_inbox(inbox: &Path) -> Result<Vec<Vec<u8>>, HostError> {
+    let _guard = INBOX_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    let images = peek_inbox_locked(inbox)?;
+    remove_inbox_locked(inbox);
+    Ok(images)
+}
+
+/// Reads the inbox's images without removing them, so a failed send leaves them for the user
+/// to open in the editor instead. Call [`remove_inbox`] once delivery actually succeeds.
+///
+/// Only the Android JNI bridge calls this directly today; everything else goes through
+/// [`take_inbox`].
+#[cfg(target_os = "android")]
+pub fn peek_inbox(inbox: &Path) -> Result<Vec<Vec<u8>>, HostError> {
+    let _guard = INBOX_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    peek_inbox_locked(inbox)
+}
+
+#[cfg(target_os = "android")]
+pub fn remove_inbox(inbox: &Path) {
+    let _guard = INBOX_LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    remove_inbox_locked(inbox);
+}
+
+fn peek_inbox_locked(inbox: &Path) -> Result<Vec<Vec<u8>>, HostError> {
     let manifest_path = inbox.join("manifest.json");
     if !manifest_path.exists() {
         return Ok(Vec::new());
@@ -11,11 +41,9 @@ pub fn take_inbox(inbox: &Path) -> Result<Vec<Vec<u8>>, HostError> {
     let text = fs::read_to_string(&manifest_path)
         .map_err(|error| HostError::Storage(error.to_string()))?;
     let Ok(manifest) = serde_json::from_str::<Manifest>(&text) else {
-        let _ = fs::remove_file(manifest_path);
         return Ok(Vec::new());
     };
     let mut images = Vec::new();
-    let mut to_remove = Vec::new();
     for name in manifest.images {
         let Ok(path) = inbox_file(inbox, &name) else {
             continue;
@@ -24,13 +52,22 @@ pub fn take_inbox(inbox: &Path) -> Result<Vec<Vec<u8>>, HostError> {
             continue;
         };
         images.push(bytes);
-        to_remove.push(path);
     }
-    for path in to_remove {
-        let _ = fs::remove_file(path);
+    Ok(images)
+}
+
+fn remove_inbox_locked(inbox: &Path) {
+    let manifest_path = inbox.join("manifest.json");
+    if let Ok(text) = fs::read_to_string(&manifest_path) {
+        if let Ok(manifest) = serde_json::from_str::<Manifest>(&text) {
+            for name in manifest.images {
+                if let Ok(path) = inbox_file(inbox, &name) {
+                    let _ = fs::remove_file(path);
+                }
+            }
+        }
     }
     let _ = fs::remove_file(manifest_path);
-    Ok(images)
 }
 
 #[cfg(target_os = "ios")]

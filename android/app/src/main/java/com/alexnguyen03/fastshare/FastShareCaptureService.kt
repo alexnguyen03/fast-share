@@ -38,6 +38,7 @@ import android.util.Log
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -53,6 +54,7 @@ class FastShareCaptureService : Service() {
 
   private var handle: EdgeHandle? = null
   private var panel: CapturePanel? = null
+  private var bubble: ScreenshotBubble? = null
   private var appForeground = false
   private var screenInteractive = true
   @Volatile private var capturing = false
@@ -237,6 +239,7 @@ class FastShareCaptureService : Service() {
     handle?.remove()
     panel = null
     handle = null
+    dismissBubble()
   }
 
   private fun evaluateOverlay() {
@@ -244,6 +247,46 @@ class FastShareCaptureService : Service() {
     handle?.setVisible(visible)
     if (!visible) {
       panel?.dismiss(animate = false)
+      dismissBubble()
+    }
+  }
+
+  /** Shown after a screenshot lands in the inbox instead of opening the app outright. */
+  private fun showBubble() {
+    MainActivity.onExternalInboxWritten()
+    mainHandler.post {
+      if (!Settings.canDrawOverlays(this) || appForeground) {
+        openSendPanel(this, mainHandler)
+        return@post
+      }
+      dismissBubble()
+      bubble = ScreenshotBubble(
+        this,
+        onEdit = { openSendPanel(this, mainHandler) },
+        onSend = ::sendInboxNatively,
+      ).also { it.show() }
+    }
+  }
+
+  private fun dismissBubble() {
+    bubble?.dismiss(animate = false)
+    bubble = null
+  }
+
+  /** Bubble action: send without opening the app; falls back to the old open-app path on any failure. */
+  private fun sendInboxNatively() {
+    val exec = scheduler ?: run {
+      openSendPanel(this, mainHandler)
+      return
+    }
+    exec.execute {
+      val ok = runCatching { NativeBridge.sendInbox(dataDir.absolutePath, null) }
+        .getOrNull()
+        ?.let { runCatching { JSONObject(it).optBoolean("ok", false) }.getOrDefault(false) }
+        ?: false
+      if (!ok) {
+        mainHandler.post { openSendPanel(this, mainHandler) }
+      }
     }
   }
 
@@ -373,7 +416,7 @@ class FastShareCaptureService : Service() {
             mainHandler.post {
               finishProjectionCapture()
               if (wrote) {
-                openSendPanel(this, mainHandler)
+                showBubble()
               }
             }
           }
@@ -542,7 +585,7 @@ class FastShareCaptureService : Service() {
       val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, latestId)
       if (Inbox.writeUris(this, dataDir, listOf(uri))) {
         lastFileTimestamp = latestScreenshotFile()?.lastModified() ?: System.currentTimeMillis()
-        openSendPanel(this, mainHandler)
+        showBubble()
         return
       }
     }
@@ -552,7 +595,7 @@ class FastShareCaptureService : Service() {
       lastFileTimestamp = newestFile.lastModified()
       if (Inbox.writeFile(dataDir, newestFile)) {
         lastScreenshotId = queryLatestScreenshotId(this).coerceAtLeast(lastScreenshotId)
-        openSendPanel(this, mainHandler)
+        showBubble()
       }
     }
   }
@@ -563,7 +606,7 @@ class FastShareCaptureService : Service() {
       val id = queryLatestScreenshotId(this)
       val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
       if (id > 0L && Inbox.writeUris(this, dataDir, listOf(uri))) {
-        openSendPanel(this, mainHandler)
+        showBubble()
       }
     }
   }

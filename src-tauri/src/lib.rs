@@ -1,4 +1,6 @@
 mod adapters;
+#[cfg(target_os = "android")]
+mod android_bridge;
 mod commands;
 mod domain;
 mod ports;

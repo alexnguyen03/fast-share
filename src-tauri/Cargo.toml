@@ -68,6 +68,9 @@ tauri-plugin-haptics = "2"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSFileManager", "NSString", "NSURL"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+
 [dev-dependencies]
 fast-share-relay = { path = "../relay" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
