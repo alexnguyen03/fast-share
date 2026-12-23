@@ -1,11 +1,11 @@
-// Self-check for src/phone/editor/blur.ts. Run: node scripts/check-blur.ts.
+// Self-check for src/editor/plugins/default/blur.ts. Run: node scripts/check-blur.ts.
 import assert from "node:assert/strict";
 import {
   blurGridSize,
   exportDimensions,
   MAX_CANVAS_AREA,
   MAX_CANVAS_EDGE,
-} from "../src/phone/editor/blur.ts";
+} from "../src/editor/plugins/default/blur.ts";
 
 // Preview on a 351x759 CSS stage vs full 1170x2530 Retina screenshot vs 4032x3024 camera export:
 // the mosaic grid count must be identical so what looks redacted on the phone stays redacted on PC.

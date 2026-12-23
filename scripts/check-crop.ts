@@ -1,6 +1,6 @@
-// Self-check for src/phone/editor/crop.ts. Run: node scripts/check-crop.ts (Node 23.6+ runs .ts).
+// Self-check for src/editor/plugins/default/crop.ts. Run: node scripts/check-crop.ts (Node 23.6+ runs .ts).
 import assert from "node:assert/strict";
-import { dragCrop, FULL_CROP, isFullCrop } from "../src/phone/editor/crop.ts";
+import { dragCrop, FULL_CROP, isFullCrop } from "../src/editor/plugins/default/crop.ts";
 
 const near = (a: number, b: number): boolean => Math.abs(a - b) < 1e-9;
 
