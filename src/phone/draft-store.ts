@@ -1,4 +1,5 @@
-import type { Draft } from "../editor/types";
+import { DEFAULT_EDITOR_PLUGIN_ID } from "../editor/registry";
+import { CURRENT_DRAFT_SCHEMA, type Draft } from "../editor/types";
 
 // IndexedDB, not localStorage: a few full-size screenshots exceed its ~5MB cap.
 const DB = "fast-share-drafts";
@@ -101,10 +102,38 @@ export function saveDrafts(drafts: Draft[]): void {
   }, 300);
 }
 
+/** Drafts saved before plugins carried an id and a schema version belong to the default editor. */
+function normalizeDraft(raw: unknown): Draft | null {
+  if (typeof raw !== "object" || raw === null) {
+    return null;
+  }
+  const value = raw as Partial<Draft>;
+  if (
+    typeof value.id !== "string" ||
+    typeof value.pngBase64 !== "string" ||
+    !Array.isArray(value.marks)
+  ) {
+    return null;
+  }
+  return {
+    id: value.id,
+    pngBase64: value.pngBase64,
+    marks: value.marks,
+    editorId: typeof value.editorId === "string" ? value.editorId : DEFAULT_EDITOR_PLUGIN_ID,
+    schemaVersion:
+      typeof value.schemaVersion === "number" ? value.schemaVersion : CURRENT_DRAFT_SCHEMA,
+  };
+}
+
 export async function loadDrafts(): Promise<Draft[]> {
   try {
-    const saved = await run<Draft[] | undefined>("readonly", (s) => s.get(KEY));
-    return Array.isArray(saved) ? saved : [];
+    const saved = await run<unknown>("readonly", (s) => s.get(KEY));
+    if (!Array.isArray(saved)) {
+      return [];
+    }
+    return saved
+      .map(normalizeDraft)
+      .filter((draft): draft is Draft => draft !== null);
   } catch {
     return [];
   }

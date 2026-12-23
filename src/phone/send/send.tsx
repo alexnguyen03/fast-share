@@ -24,9 +24,11 @@ import { Card } from "../../shared/ui/card";
 import { Input } from "../../shared/ui/input";
 import { getOrCreateRoot } from "../../shared/ui/render";
 import { showToast } from "../../shared/ui/toast";
-import { filesToBase64, mountDevices } from "../devices/devices";
-import { loadEditorPlugin } from "../../editor/registry";
-import type { Draft } from "../../editor/types";
+import { mountDevices } from "../devices/devices";
+import { DEFAULT_EDITOR_PLUGIN_ID, loadEditorPlugin } from "../../editor/registry";
+import { CURRENT_DRAFT_SCHEMA, type Draft } from "../../editor/types";
+import { newBatchId, newDraftId } from "../../shared/draft";
+import { filesToBase64 } from "../../shared/files";
 import { PhoneFrame, type PhoneTab } from "../frame";
 import { loadDrafts, saveDrafts } from "../draft-store";
 import { buzzIfEnabled } from "../haptics";
@@ -110,12 +112,6 @@ async function readClipboard(): Promise<string> {
   } catch {
     return ""; // denied or unsupported: the preview opens empty so the user can paste by hand
   }
-}
-
-function newTextBatchId(): string {
-  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `text-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 function keepDrafts(drafts: Draft[]): void {
@@ -245,7 +241,7 @@ function PhoneSendScreen({
       setClipSending(false);
       return;
     }
-    const batchId = clipBatchRef.current ?? newTextBatchId();
+    const batchId = clipBatchRef.current ?? newBatchId();
     clipBatchRef.current = batchId; // a retry of the same text reuses it, so no computer stores it twice
     const text = clip;
     const { ok, failed } = await sendToEach(targets, (pc) => api.sendText(pc.pcId, batchId, text));
@@ -524,13 +520,14 @@ export async function openDrafts(
 ): Promise<void> {
   const existing = pendingDrafts ?? [];
   keepDrafts([]);
-  const stamp = Date.now();
   const drafts: Draft[] = [
     ...existing,
-    ...imagesBase64.map((pngBase64, index) => ({
-      id: `draft-${stamp}-${index}`,
+    ...imagesBase64.map((pngBase64) => ({
+      id: newDraftId(),
       pngBase64,
       marks: [],
+      editorId: DEFAULT_EDITOR_PLUGIN_ID,
+      schemaVersion: CURRENT_DRAFT_SCHEMA,
     })),
   ];
   await chooseDestination(root, drafts);
@@ -621,8 +618,9 @@ async function openEditor(root: HTMLElement, initial: Draft[]): Promise<void> {
       targets = (await pickTargets()) ?? [];
       return targets.length > 0;
     },
-    onSend: async (batchId, images) => {
+    onSend: async (images) => {
       // The same batch id to every computer: a retry after a partial failure is not stored twice.
+      const batchId = newBatchId();
       const { ok, failed } = await sendToEach(targets, (pc) => api.sendBatch(pc.pcId, batchId, images));
       if (ok.length > 0) {
         buzzIfEnabled();
