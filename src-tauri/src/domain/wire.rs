@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
+use super::error::HostError;
 use super::relay::RelayInfo;
+use super::text::MAX_TEXT_BYTES;
 
 /// Largest plaintext carried by one Noise message (65 535 minus the 16-byte tag), minus CBOR framing room.
 pub const CHUNK_BYTES: usize = 60_000;
@@ -63,6 +65,30 @@ pub enum Msg {
     },
 }
 
+/// Guard rails for a computer -> phone `Push`. `kind` names what is being pushed (first use:
+/// `clipboard`); `text` carries it. The receiver checks both after decryption, so a malformed
+/// push is rejected instead of stored or shown.
+#[allow(dead_code)] // checked by the receiver once the push path is wired up
+pub fn validate_push(kind: &str, text: Option<&str>) -> Result<(), HostError> {
+    if kind.is_empty()
+        || kind.len() > 32
+        || !kind
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return Err(HostError::InvalidText);
+    }
+    if let Some(body) = text {
+        if body.trim().is_empty() || body.contains('\0') {
+            return Err(HostError::InvalidText);
+        }
+        if body.len() > MAX_TEXT_BYTES {
+            return Err(HostError::TextTooLarge);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,5 +136,49 @@ mod tests {
         ciborium::ser::into_writer(&hello, &mut bytes).unwrap();
         let decoded: LegacyHello = ciborium::de::from_reader(bytes.as_slice()).unwrap();
         assert_eq!(decoded, legacy);
+    }
+
+    #[test]
+    fn a_push_must_carry_a_small_well_formed_kind_and_text() {
+        assert_eq!(validate_push("clipboard", Some("hi")), Ok(()));
+        assert_eq!(validate_push("clipboard", None), Ok(()));
+        assert_eq!(validate_push("", Some("hi")), Err(HostError::InvalidText));
+        assert_eq!(validate_push("Clip Board", Some("hi")), Err(HostError::InvalidText));
+        assert_eq!(
+            validate_push(&"a".repeat(33), Some("hi")),
+            Err(HostError::InvalidText)
+        );
+        assert_eq!(validate_push("clipboard", Some("  ")), Err(HostError::InvalidText));
+        assert_eq!(validate_push("clipboard", Some("a\0b")), Err(HostError::InvalidText));
+        let huge = "a".repeat(MAX_TEXT_BYTES + 1);
+        assert_eq!(
+            validate_push("clipboard", Some(&huge)),
+            Err(HostError::TextTooLarge)
+        );
+        assert_eq!(
+            validate_push("clipboard", Some(&"a".repeat(MAX_TEXT_BYTES))),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn a_legacy_peer_cannot_decode_a_push() {
+        #[derive(Debug, Serialize, Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        enum LegacyMsg {
+            Ack,
+            Item { size: u32 },
+        }
+
+        let mut bytes = Vec::new();
+        ciborium::ser::into_writer(
+            &Msg::Push {
+                kind: "clipboard".into(),
+                text: Some("hi".into()),
+            },
+            &mut bytes,
+        )
+        .unwrap();
+        assert!(ciborium::de::from_reader::<LegacyMsg, _>(bytes.as_slice()).is_err());
     }
 }

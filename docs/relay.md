@@ -75,4 +75,5 @@ Can: both IP addresses of every connection, when it happens, how much data moves
 - Access control is one shared token. The QR code a computer shows carries it, so anyone who photographs that QR can use the relay (not read anyone's data). Per-device tokens would close this.
 - One relay process, nothing persisted: a restart drops running transfers and computers reconnect on their own.
 - Per mailbox at most 8 sessions at once, frames up to 65 535 bytes, a session idles out after 5 minutes and ends after 30.
+- A kept-alive phone → computer session (`pc-to-phone-push.md`) is still a pipe: it must re-dial before `max_session` (30 minutes), and an idle pipe ends after `idle_timeout` (5 minutes). Control sockets stay connected with 25 s pings.
 - The relay is a single point of failure for off-Wi-Fi use. On the Wi-Fi the apps do not need it.
