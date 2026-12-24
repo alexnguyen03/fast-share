@@ -25,7 +25,11 @@ import { Input } from "../../shared/ui/input";
 import { getOrCreateRoot } from "../../shared/ui/render";
 import { showToast } from "../../shared/ui/toast";
 import { mountDevices } from "../devices/devices";
-import { DEFAULT_EDITOR_PLUGIN_ID, loadEditorPlugin } from "../../editor/registry";
+import {
+  DEFAULT_EDITOR_PLUGIN_ID,
+  editorPluginIds,
+  loadEditorPlugin,
+} from "../../editor/registry";
 import { CURRENT_DRAFT_SCHEMA, type Draft } from "../../editor/types";
 import { newBatchId, newDraftId } from "../../shared/draft";
 import { filesToBase64 } from "../../shared/files";
@@ -599,7 +603,20 @@ async function openEditor(root: HTMLElement, initial: Draft[]): Promise<void> {
   keepDrafts(initial);
   let drafts = initial;
   let targets: Destination[] = [];
-  const plugin = await loadEditorPlugin();
+  // One batch id per toss, kept across retries: the computer stores a repeated batch only once.
+  let batchId: string | null = null;
+  const editorId = drafts[0]?.editorId ?? DEFAULT_EDITOR_PLUGIN_ID;
+  const plugin = editorPluginIds().includes(editorId)
+    ? await loadEditorPlugin(editorId).catch((error: unknown) => {
+        note(errorText(error));
+        return null;
+      })
+    : null;
+  if (!plugin) {
+    showToast(t().editorUnavailable);
+    void mountPhone(root, "send");
+    return;
+  }
   plugin.mount(root, {
     drafts,
     onChange: (next) => {
@@ -619,9 +636,9 @@ async function openEditor(root: HTMLElement, initial: Draft[]): Promise<void> {
       return targets.length > 0;
     },
     onSend: async (images) => {
+      const id = (batchId ??= newBatchId());
       // The same batch id to every computer: a retry after a partial failure is not stored twice.
-      const batchId = newBatchId();
-      const { ok, failed } = await sendToEach(targets, (pc) => api.sendBatch(pc.pcId, batchId, images));
+      const { ok, failed } = await sendToEach(targets, (pc) => api.sendBatch(pc.pcId, id, images));
       if (ok.length > 0) {
         buzzIfEnabled();
       }
@@ -630,6 +647,7 @@ async function openEditor(root: HTMLElement, initial: Draft[]): Promise<void> {
         note(message);
         throw new Error(message);
       }
+      batchId = null;
       keepDrafts([]);
       const sentMsg = confirmedMessage(ok);
       note(sentMsg);

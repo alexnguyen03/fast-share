@@ -31,6 +31,7 @@ Fast Share starts where LocalSend ends: the image is annotated on the phone, the
 
 - Clients: Windows, macOS, Linux desktop host; iPhone; and the same phone UI on Android.
 - Built with Tauri v2 (Rust backend) and a React 19 + TypeScript + Tailwind CSS v4 frontend running in a webview, split by surface (`desktop`, `preview`, `phone`).
+- The phone editor is a lazy-loaded plugin (`src/editor/plugins/<id>/index.tsx`, contract in `src/editor/types.ts`); adding an editor is adding a folder. See `docs/plugins.md`.
 - No hosted cloud service, no account; optional self-hosted E2EE relay (`relay/`).
 - MIT licensed.
 - iOS share extension (`share-extension/`) and App Intents (`app-intents/`) are Swift source attached after `tauri ios init`.
