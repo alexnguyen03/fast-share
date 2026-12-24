@@ -273,20 +273,38 @@ class FastShareCaptureService : Service() {
     bubble = null
   }
 
-  /** Bubble action: send without opening the app; falls back to the old open-app path on any failure. */
+  /** Bubble action: send without opening the app. Only a problem the app can fix falls back to it. */
   private fun sendInboxNatively() {
     val exec = scheduler ?: run {
       openSendPanel(this, mainHandler)
       return
     }
     exec.execute {
-      val ok = runCatching { NativeBridge.sendInbox(dataDir.absolutePath, null) }
+      val result = runCatching { NativeBridge.sendInbox(dataDir.absolutePath, null) }
         .getOrNull()
-        ?.let { runCatching { JSONObject(it).optBoolean("ok", false) }.getOrDefault(false) }
-        ?: false
-      if (!ok) {
-        mainHandler.post { openSendPanel(this, mainHandler) }
+        ?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+      mainHandler.post { onNativeSendFinished(result) }
+    }
+  }
+
+  private fun onNativeSendFinished(result: JSONObject?) {
+    if (result?.optBoolean("ok", false) == true) {
+      val name = result.optString("pcName", "")
+      val text = when (result.optString("receipt", "received")) {
+        "copied" -> "Copied, ready to paste."
+        "stored" -> "Stored in history."
+        else -> "Received."
       }
+      updateNotification(if (name.isEmpty()) "Sent" else "Sent to $name", text)
+      return
+    }
+    when (result?.optString("code", "internal")) {
+      // The app already took the inbox; there is nothing left to send.
+      "no-inbox" -> Unit
+      // Only the app can fix these: nothing paired, a key that is no longer trusted, a broken install.
+      "no-host", "not-trusted", "expired", "internal" -> openSendPanel(this, mainHandler)
+      // The network or the image failed. The files stay in the inbox, so Edit still works.
+      else -> updateNotification("Couldn't send", "Tap to open TossIt and try again.")
     }
   }
 
@@ -485,7 +503,7 @@ class FastShareCaptureService : Service() {
   }
 
   private fun promoteForeground(includeProjection: Boolean) {
-    val channelId = "fast_share_capture_watcher"
+    val channelId = CHANNEL_ID
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val nm = getSystemService(NotificationManager::class.java)
       val channel = NotificationChannel(
@@ -498,23 +516,7 @@ class FastShareCaptureService : Service() {
       }
       nm?.createNotificationChannel(channel)
     }
-    val openIntent = Intent(this, MainActivity::class.java).apply {
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-    }
-    val pendingIntent = PendingIntent.getActivity(
-      this,
-      0,
-      openIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
-    val notification: Notification = NotificationCompat.Builder(this, channelId)
-      .setSmallIcon(android.R.drawable.ic_menu_share)
-      .setContentTitle("Fast Share ready")
-      .setContentText("Quick capture is active")
-      .setPriority(NotificationCompat.PRIORITY_LOW)
-      .setOngoing(true)
-      .setContentIntent(pendingIntent)
-      .build()
+    val notification = buildNotification("Fast Share ready", "Quick capture is active")
 
     if (Build.VERSION.SDK_INT >= 34) {
       val fgsType = if (includeProjection) {
@@ -533,6 +535,32 @@ class FastShareCaptureService : Service() {
     } else {
       startForeground(NOTIF_ID, notification)
     }
+  }
+
+  private fun buildNotification(title: String, text: String): Notification {
+    val openIntent = Intent(this, MainActivity::class.java).apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
+    val pendingIntent = PendingIntent.getActivity(
+      this,
+      0,
+      openIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    return NotificationCompat.Builder(this, CHANNEL_ID)
+      .setSmallIcon(android.R.drawable.ic_menu_share)
+      .setContentTitle(title)
+      .setContentText(text)
+      .setPriority(NotificationCompat.PRIORITY_LOW)
+      .setOngoing(true)
+      .setContentIntent(pendingIntent)
+      .build()
+  }
+
+  /** Replaces the ongoing notification's text without touching the foreground state. */
+  private fun updateNotification(title: String, text: String) {
+    val nm = getSystemService(NotificationManager::class.java) ?: return
+    runCatching { nm.notify(NOTIF_ID, buildNotification(title, text)) }
   }
 
   private fun registerMediaObserver() {
@@ -622,6 +650,7 @@ class FastShareCaptureService : Service() {
   companion object {
     private const val TAG = "FastShareCapture"
     private const val NOTIF_ID = 4765
+    private const val CHANNEL_ID = "fast_share_capture_watcher"
     const val ACTION_SYNC = "com.alexnguyen03.fastshare.SYNC"
     const val ACTION_CAPTURE_NOW = "com.alexnguyen03.fastshare.CAPTURE_NOW"
     const val ACTION_PROJECTION_READY = "com.alexnguyen03.fastshare.PROJECTION_READY"

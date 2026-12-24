@@ -8,8 +8,8 @@ use jni::JNIEnv;
 use crate::adapters::phone_client;
 use crate::adapters::shared_images::{peek_inbox, remove_inbox};
 use crate::commands::known_destination;
-use crate::domain::BatchId;
-use crate::runtime::{error_code, shared_host, PhoneSender};
+use crate::domain::{BatchId, DeliveryReceipt};
+use crate::runtime::{bridge_error_code, shared_host, PhoneSender};
 
 #[no_mangle]
 pub extern "system" fn Java_com_alexnguyen03_fastshare_NativeBridge_sendInbox(
@@ -29,17 +29,29 @@ pub extern "system" fn Java_com_alexnguyen03_fastshare_NativeBridge_sendInbox(
     };
 
     let json = match send_inbox(&data_dir, pc_id.as_deref()) {
-        Ok(()) => r#"{"ok":true}"#.to_string(),
-        Err(code) => format!(r#"{{"ok":false,"code":"{code}"}}"#),
+        Ok(delivered) => serde_json::json!({
+            "ok": true,
+            "receipt": delivered.receipt,
+            "pcId": delivered.pc_id,
+            "pcName": delivered.pc_name,
+        })
+        .to_string(),
+        Err(code) => serde_json::json!({ "ok": false, "code": code }).to_string(),
     };
     env.new_string(json)
         .map(|s| s.into_raw())
         .unwrap_or(std::ptr::null_mut())
 }
 
+struct Delivered {
+    receipt: &'static str,
+    pc_id: String,
+    pc_name: String,
+}
+
 /// Resolves the sender and target, sends the inbox, and clears it on success. Any failure
-/// leaves the inbox alone so the caller can fall back to opening the app's editor.
-fn send_inbox(data_dir: &str, pc_id: Option<&str>) -> Result<(), &'static str> {
+/// leaves the inbox alone so the caller can keep the files for the editor.
+fn send_inbox(data_dir: &str, pc_id: Option<&str>) -> Result<Delivered, &'static str> {
     let sender = match shared_host() {
         Some(shared) => {
             let host = shared.lock().map_err(|_| "internal")?;
@@ -64,7 +76,7 @@ fn send_inbox(data_dir: &str, pc_id: Option<&str>) -> Result<(), &'static str> {
 
     let images = peek_inbox(&inbox).map_err(|_| "internal")?;
     if images.is_empty() {
-        return Err("no-host");
+        return Err("no-inbox");
     }
 
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -81,10 +93,22 @@ fn send_inbox(data_dir: &str, pc_id: Option<&str>) -> Result<(), &'static str> {
     ));
 
     match outcome {
-        Ok(_) => {
+        Ok(receipt) => {
             remove_inbox(&inbox);
-            Ok(())
+            Ok(Delivered {
+                receipt: receipt_code(receipt),
+                pc_id: target.pc_id.clone(),
+                pc_name: target.name.clone(),
+            })
         }
-        Err(error) => Err(error_code(&error)),
+        Err(error) => Err(bridge_error_code(&error)),
+    }
+}
+
+fn receipt_code(receipt: DeliveryReceipt) -> &'static str {
+    match receipt {
+        DeliveryReceipt::Copied => "copied",
+        DeliveryReceipt::Stored => "stored",
+        DeliveryReceipt::Received => "received",
     }
 }

@@ -71,6 +71,15 @@ The notification text is:
 
 The lock screen does not show the image contents. Choosing the notification opens that batch in history.
 
+## Send from the Android capture bubble (native)
+
+After a screenshot lands in the inbox, the Android quick-capture service shows an overlay bubble with **Edit** and **Send** instead of opening the app. **Send** reaches the Rust core through the JNI entry point `Java_com_alexnguyen03_fastshare_NativeBridge_sendInbox(dataDir, pcId)` in `src-tauri/src/android_bridge.rs`, so no Activity starts. Nothing about the wire changes: it is the same `send_batch` path, the same Noise channel, the same limits and the same receipt.
+
+- The target is `pcId` when one is given. Otherwise it is the first computer the phone UI last sent to that is still paired (`phone-targets.json` in the app data directory, written by the `set_last_targets` command), otherwise the first paired computer.
+- The inbox is read without removing it, sent, and cleared only after a successful delivery. A process-wide `INBOX_LOCK` serialises this with the webview's own `take_shared_images`, so the two never race over the same manifest and files. A failed send leaves the files for **Edit**.
+- The bridge answers JSON: `{"ok":true,"receipt":"copied|stored|received","pcId":…,"pcName":…}` or `{"ok":false,"code":…}`. Its codes are its own, not the wire codes above: `no-host` (nothing paired, or an unknown `pcId`), `no-inbox` (nothing to send), `not-trusted`, `expired`, `busy`, `too-large`, `invalid`, `unreachable` (no route, different subnet, guest Wi-Fi / firewall, filtered multicast), `relay-refused`, `relay-unreachable`, `relay-pin`, `relay-offline`, `internal`.
+- The service opens the app only for `no-host`, `not-trusted`, `expired`, and `internal`, because those are pairing or setup problems. A network or image failure keeps the files in the inbox and reports the result in the ongoing notification.
+
 ## Settings
 
 Settings live in `settings.json` in the app data directory, separate from the image folder.

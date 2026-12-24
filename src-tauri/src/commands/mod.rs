@@ -1171,6 +1171,31 @@ pub(crate) fn list_known_pcs(
         .collect())
 }
 
+/// Remembers which computers the phone UI last sent to, so the Android capture bubble can
+/// pick the same target without a webview. Only ids that are still paired are kept.
+#[tauri::command]
+pub(crate) fn set_last_targets(
+    state: tauri::State<'_, SharedHost>,
+    pc_ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let host = state.lock().map_err(text_err)?;
+    let mut kept: Vec<String> = Vec::new();
+    for id in pc_ids {
+        if kept.contains(&id) {
+            continue;
+        }
+        if host
+            .known_pcs
+            .iter()
+            .any(|pc| pc.public_key.is_some() && pc.pc_id.as_str() == id)
+        {
+            kept.push(id);
+        }
+    }
+    crate::runtime::save_last_targets(&host.data_dir, &kept).map_err(text_err)?;
+    Ok(kept)
+}
+
 #[tauri::command]
 pub(crate) fn forget_pc(state: tauri::State<'_, SharedHost>, pc_id: String) -> Result<(), String> {
     let mut host = state.lock().map_err(text_err)?;
@@ -1729,6 +1754,7 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
         phone_identity,
         set_phone_name,
         list_known_pcs,
+        set_last_targets,
         forget_pc,
         cancel_pair,
         pair_with_qr,
