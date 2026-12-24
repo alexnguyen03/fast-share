@@ -105,6 +105,7 @@ export const en = {
   discardEditsDescription: "All doodles and crops on this image vanish. The image stays.",
   pickComputersHint: "Tick every computer that should catch this.",
   tossFailed: "That toss didn't land. Give it another shot.",
+  editorUnavailable: "Couldn't open the editor. Your images are still saved.",
   alwaysOnTopOn: "Always on top: on",
   alwaysOnTopOff: "Always on top: off",
   forgetPhone: (name: string) => `Forget ${name}? It'll need a fresh QR scan next time.`,

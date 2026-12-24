@@ -72,7 +72,7 @@ components:
 
 Fast Share's interface recedes so the transfer can happen. It is a quiet, tidy, single-purpose surface: neutral backgrounds, one accent, compact type, and controls that read as tools rather than decoration. The personality is "yên tĩnh và gọn gàng" — quiet and tidy — with nothing on screen that does not serve the job of getting an annotated image from a phone onto a computer.
 
-The system is built on a shadcn/ui "new-york" foundation: semantic CSS custom properties (`--background`, `--primary`, `--muted`, `--radius`, and so on) drive six interchangeable themes, with `emerald-light` as the default. The desktop host and the phone UI share this one web-tech design system (React + Tailwind in a Tauri webview). The phone editor currently hard-codes its own dark palette; the confirmed direction is to fold it back into the theme tokens so every surface follows the same system.
+The system is built on a shadcn/ui "new-york" foundation: semantic CSS custom properties (`--background`, `--primary`, `--muted`, `--radius`, and so on) drive six interchangeable themes, with `emerald-light` as the default. The desktop host and the phone UI share this one web-tech design system (React + Tailwind in a Tauri webview). The phone editor is a lazy-loaded plugin (`src/editor/plugins/default`) behind the same system; see `docs/plugins.md`. The phone editor currently hard-codes its own dark palette; the confirmed direction is to fold it back into the theme tokens so every surface follows the same system.
 
 **Key Characteristics:**
 

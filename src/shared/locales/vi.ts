@@ -107,6 +107,7 @@ export const vi: LocaleStrings = {
   discardEditsDescription: "Mọi nét đánh dấu và khung cắt trên ảnh này sẽ bay màu. Ảnh gốc vẫn còn.",
   pickComputersHint: "Tick chọn máy tính nào sẽ hứng cú ném này.",
   tossFailed: "Cú ném bị hụt rồi. Thử lại phát nữa xem.",
+  editorUnavailable: "Không mở được trình chỉnh sửa. Ảnh của bạn vẫn được lưu.",
   alwaysOnTopOn: "Luôn nổi trên cùng: Bật",
   alwaysOnTopOff: "Luôn nổi trên cùng: Tắt",
   forgetPhone: (name: string) => `Quên ${name} luôn? Lần sau phải quét lại QR từ đầu đấy.`,
