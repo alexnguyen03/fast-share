@@ -138,6 +138,7 @@ An external review is wanted before the project is promoted to companies. It is 
 Ease of use comes first in this version. These are accepted gaps, each with the point where it should be tightened:
 
 - **Private key storage:** the device key (`keys.json`) is a file in the app data directory, not wrapped by Android Keystore or iOS Keychain yet. Tighten before a public release.
+- **Computer → phone pushes:** the design in `pc-to-phone-push.md` makes the phone a receiver. Before it ships, the device key needs the Android Keystore / iOS Keychain wrapping above, and received items need the same at-rest answer as the desktop; today the phone keeps no received content.
 - **Relay token in the QR:** the QR carries the relay token, so a photographed QR gives relay access (not data access). Per-device relay tokens would close this.
 - **Linux without a credential store:** the data key is a file next to the data (see Encryption at rest). Tighten by requiring the credential store or a passphrase before promoting the app to companies.
 - **Key backup:** losing a device key means pairing again; there is no recovery. Fine while the user base is small.

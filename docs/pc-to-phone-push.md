@@ -48,6 +48,15 @@ Push { kind: String, text: Option<String> },
 
 `kind` names what's being pushed (first use: `"clipboard"`); `text` carries it. Everything else a push might ever need (images, richer payloads) can reuse `BeginText`/`Item`/`Chunk`/`End` exactly as a phone-initiated send does today — the responder role was never restricted to `Ack`/`Error`, so the computer can run the exact same `BeginText → Chunk → End` sequence toward the phone. No new chunking or framing logic.
 
+### Guard
+
+The computer must only send `Push` on a session whose `Hello` carried `keep_alive: true`. A phone
+that omitted the flag cannot decode an unknown `Msg` variant and drops the link, so a push must
+never reach an older peer. The receiver validates every push after decryption with `validate_push`
+(`src-tauri/src/domain/wire.rs`): `kind` is 1–32 characters of `[a-z0-9-]`, and `text`, when
+present, must contain visible content, no NUL, and at most `MAX_TEXT_BYTES` (1 MiB), the same cap as
+a phone-sent text. A push with no open session is not sent; there is no queue.
+
 ### Relay
 
 Unchanged. The relay already pipes raw frames without inspecting them; a kept-alive pipe is just a pipe that lives longer. Its `idle_timeout` (300s) and `max_session` (1800s) already bound how long any one pipe survives — a kept-alive session must re-dial before `max_session` elapses, which is already true of the ping/reconnect behavior above.
